@@ -10,6 +10,8 @@ class SolveStep {
 
   factory SolveStep.fromJson(Map<String, dynamic> json) =>
       SolveStep(json['title'] as String, json['body'] as String);
+
+  Map<String, dynamic> toJson() => {'title': title, 'body': body};
 }
 
 class ScanProblem {
@@ -34,6 +36,8 @@ class ScanFlashcard {
 
   factory ScanFlashcard.fromJson(Map<String, dynamic> json) =>
       ScanFlashcard(json['front'] as String, json['back'] as String);
+
+  Map<String, dynamic> toJson() => {'front': front, 'back': back};
 }
 
 class ScanSolveResult {
@@ -60,11 +64,52 @@ class ScanSolveResult {
       );
 }
 
-/// One turn in a paste-and-ask chat.
+/// One turn in a paste-and-ask (or mini-teacher) chat.
 class ChatTurn {
   const ChatTurn({required this.fromUser, required this.text});
   final bool fromUser;
   final String text;
+
+  factory ChatTurn.fromJson(Map<String, dynamic> json) =>
+      ChatTurn(fromUser: json['fromUser'] as bool, text: json['text'] as String);
+
+  Map<String, dynamic> toJson() => {'fromUser': fromUser, 'text': text};
+}
+
+/// A worked example generated for a topic — "Step by step" mode.
+class TopicWalkthrough {
+  const TopicWalkthrough({required this.problem, required this.steps, required this.answer});
+  final String problem;
+  final List<SolveStep> steps;
+  final String answer;
+
+  factory TopicWalkthrough.fromJson(Map<String, dynamic> json) => TopicWalkthrough(
+        problem: json['problem'] as String,
+        answer: json['answer'] as String,
+        steps: (json['steps'] as List)
+            .map((s) => SolveStep.fromJson(s as Map<String, dynamic>))
+            .toList(),
+      );
+
+  Map<String, dynamic> toJson() =>
+      {'problem': problem, 'answer': answer, 'steps': steps.map((s) => s.toJson()).toList()};
+}
+
+/// A real-world application question generated for a topic — "Scenario" mode.
+class TopicScenario {
+  const TopicScenario({required this.scenario, required this.question, required this.approach});
+  final String scenario;
+  final String question;
+  final String approach;
+
+  factory TopicScenario.fromJson(Map<String, dynamic> json) => TopicScenario(
+        scenario: json['scenario'] as String,
+        question: json['question'] as String,
+        approach: json['approach'] as String,
+      );
+
+  Map<String, dynamic> toJson() =>
+      {'scenario': scenario, 'question': question, 'approach': approach};
 }
 
 class AiServiceException implements Exception {
@@ -231,6 +276,171 @@ class AiService {
           'if you know the answer.',
       history: history,
     );
+  }
+
+  static const _walkthroughSchema = {
+    'type': 'object',
+    'properties': {
+      'problem': {'type': 'string'},
+      'answer': {'type': 'string'},
+      'steps': {
+        'type': 'array',
+        'items': {
+          'type': 'object',
+          'properties': {
+            'title': {'type': 'string'},
+            'body': {'type': 'string'},
+          },
+          'required': ['title', 'body'],
+        },
+      },
+    },
+    'required': ['problem', 'answer', 'steps'],
+  };
+
+  static const _scenarioSchema = {
+    'type': 'object',
+    'properties': {
+      'scenario': {'type': 'string'},
+      'question': {'type': 'string'},
+      'approach': {'type': 'string'},
+    },
+    'required': ['scenario', 'question', 'approach'],
+  };
+
+  static const _flashcardsSchema = {
+    'type': 'object',
+    'properties': {
+      'cards': {
+        'type': 'array',
+        'items': {
+          'type': 'object',
+          'properties': {
+            'front': {'type': 'string'},
+            'back': {'type': 'string'},
+          },
+          'required': ['front', 'back'],
+        },
+      },
+    },
+    'required': ['cards'],
+  };
+
+  /// "Explain" mode — a short, plain-language lesson on the topic.
+  Future<String> explainTopic({required String subject, required String topic}) async {
+    final response = await _post({
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {
+              'text': 'Explain "$topic" from $subject to a student in 2-3 short paragraphs. '
+                  'Be clear and encouraging, include one simple example, and skip headers '
+                  'or markdown formatting — just plain explanatory text.',
+            },
+          ],
+        },
+      ],
+      'generationConfig': {'maxOutputTokens': 2048},
+    });
+    final text = _firstText(response);
+    if (text == null) throw AiServiceException("Locked In couldn't explain that.");
+    return text;
+  }
+
+  /// "Step by step" mode — one worked example problem, solved.
+  Future<TopicWalkthrough> stepByStepExample({required String subject, required String topic}) async {
+    final response = await _post({
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {
+              'text': 'Write one representative practice problem for "$topic" from $subject, '
+                  'then solve it in short numbered steps a student can follow, ending with '
+                  'the final answer.',
+            },
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _walkthroughSchema,
+        'maxOutputTokens': 4096,
+      },
+    });
+    final text = _firstText(response);
+    if (text == null) throw AiServiceException("Locked In couldn't build an example for that.");
+    try {
+      return TopicWalkthrough.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    } catch (_) {
+      throw AiServiceException("Locked In couldn't build an example for that.");
+    }
+  }
+
+  /// "Scenario" mode — a real-world situation that applies the topic.
+  Future<TopicScenario> scenarioFor({required String subject, required String topic}) async {
+    final response = await _post({
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {
+              'text': 'Write a short, relatable real-world scenario that puts "$topic" from '
+                  '$subject to use, ending with one specific question the student should '
+                  'answer. Separately explain the approach — how to think through it and '
+                  'reach the answer — without just handing over a bare final answer.',
+            },
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _scenarioSchema,
+        'maxOutputTokens': 2048,
+      },
+    });
+    final text = _firstText(response);
+    if (text == null) throw AiServiceException("Locked In couldn't build a scenario for that.");
+    try {
+      return TopicScenario.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    } catch (_) {
+      throw AiServiceException("Locked In couldn't build a scenario for that.");
+    }
+  }
+
+  /// "Flashcards" mode — a fresh deck for the topic.
+  Future<List<ScanFlashcard>> flashcardsForTopic({
+    required String subject,
+    required String topic,
+  }) async {
+    final response = await _post({
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {
+              'text': 'Write 6 flashcards to help a student study "$topic" from $subject. '
+                  'front = a question or prompt testing one specific concept, back = a '
+                  'clear, concise answer.',
+            },
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _flashcardsSchema,
+        'maxOutputTokens': 4096,
+      },
+    });
+    final text = _firstText(response);
+    if (text == null) throw AiServiceException("Locked In couldn't make flashcards for that.");
+    try {
+      final cards = (jsonDecode(text) as Map<String, dynamic>)['cards'] as List;
+      return cards.map((c) => ScanFlashcard.fromJson(c as Map<String, dynamic>)).toList();
+    } catch (_) {
+      throw AiServiceException("Locked In couldn't make flashcards for that.");
+    }
   }
 
   Future<String> _chat({required String systemPrompt, required List<ChatTurn> history}) async {

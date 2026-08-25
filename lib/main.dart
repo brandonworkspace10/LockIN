@@ -5,8 +5,13 @@ import 'screens/learn_screen.dart';
 import 'screens/scans_screen.dart';
 import 'screens/voice_screen.dart';
 import 'screens/scan_screen.dart';
+import 'services/storage_service.dart';
 
-void main() => runApp(const LockedInApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await StorageService.instance();
+  runApp(const LockedInApp());
+}
 
 class LockedInApp extends StatelessWidget {
   const LockedInApp({super.key});
