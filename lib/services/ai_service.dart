@@ -221,7 +221,14 @@ class AiService {
           'student wants help with "$topic". Explain concepts clearly with a small '
           'example when it helps, walk through steps for problems rather than just '
           'giving an answer, and check that they\'re following along. Keep answers '
-          'focused — this is a chat, not an essay.',
+          'focused — this is a chat, not an essay.\n\n'
+          'Stay strictly inside $topic and closely related $subject concepts a '
+          'student would need to understand it. If the student asks about a '
+          'different subject, a different topic, or anything unrelated to '
+          'schoolwork (general chit-chat, other apps, personal advice, etc.), '
+          'don\'t answer it — briefly say that\'s outside this $topic chat and '
+          'invite them to ask something about $topic instead. This applies even '
+          'if you know the answer.',
       history: history,
     );
   }
