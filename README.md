@@ -46,10 +46,15 @@ lib/
 
 All data in `models.dart` is mock. Not yet wired:
 
-- real camera (add `camera` or `image_picker` inside `scan_screen.dart`)
-- file/PDF picking, OCR, and the AI solve call
-- auth, persistence, spaced-repetition scheduling
+- OCR and the real AI solve call (the "reading" phase is still a timed stub)
+- file/PDF picking beyond images, auth, persistence, spaced-repetition scheduling
 - speech-to-text on the Voice tab
 
-The phase machine in `scan_screen.dart` (`idle → reading → result`) is where a
-real capture + upload should slot in; the rest of the UI already responds to it.
+`scan_screen.dart` now drives a real camera: live preview via the `camera`
+package (back/front flip, torch toggle), shutter capture, and an
+`image_picker` gallery fallback — used automatically when there's no camera
+(simulators) or camera permission is denied. `_startReading()` is where the
+real upload + OCR/AI call should replace the timer.
+
+Requires camera/photo-library permission strings, already added to
+`ios/Runner/Info.plist` and `android/app/src/main/AndroidManifest.xml`.
