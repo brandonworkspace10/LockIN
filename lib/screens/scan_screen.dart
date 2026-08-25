@@ -1,10 +1,10 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../services/ai_service.dart';
 import '../theme.dart';
 
 enum ScanOutcome { lockIn, save }
@@ -23,7 +23,7 @@ class ScanScreen extends StatefulWidget {
 class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   _Phase _phase = _Phase.idle;
   String _mode = 'Photo';
-  Timer? _timer;
+  final _ai = AiService();
 
   CameraController? _controller;
   List<CameraDescription> _cameras = const [];
@@ -32,6 +32,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   bool _cameraStarting = true;
   String? _cameraError;
   String? _capturedImagePath;
+  ScanSolveResult? _result;
 
   static const _modes = ['Photo', 'PDF', 'Paste', 'Assignment'];
 
@@ -129,7 +130,6 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
     _controller?.dispose();
     super.dispose();
   }
@@ -144,7 +144,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
     try {
       final file = await controller.takePicture();
-      _startReading(file.path);
+      _solve(file.path);
     } catch (e) {
       setState(() => _cameraError = _friendlyError(e));
     }
@@ -154,7 +154,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     final picked =
         await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 90);
     if (picked == null) return;
-    _startReading(picked.path);
+    _solve(picked.path);
   }
 
   Future<void> _toggleFlash() async {
@@ -176,24 +176,36 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     await _openCamera(_cameras[_cameraIndex]);
   }
 
-  /// Real capture (or gallery pick) landed — hand off to the (stubbed) OCR
-  /// step. Swap this timer for the real upload + AI solve call.
-  void _startReading(String path) {
+  /// Real capture (or gallery pick) landed — send it to Claude for OCR +
+  /// step-by-step solving.
+  Future<void> _solve(String path) async {
     setState(() {
       _capturedImagePath = path;
       _phase = _Phase.reading;
+      _result = null;
     });
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 1700), () {
-      if (mounted) setState(() => _phase = _Phase.result);
-    });
+    try {
+      final result = await _ai.solve(File(path));
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _phase = _Phase.result;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _phase = _Phase.idle);
+      final message = e is AiServiceException ? e.message : "Couldn't read that page.";
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   void _retake() {
-    _timer?.cancel();
     setState(() {
       _phase = _Phase.idle;
       _capturedImagePath = null;
+      _result = null;
     });
   }
 
@@ -234,6 +246,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   starting: _cameraStarting,
                   error: _cameraError,
                   capturedImagePath: _capturedImagePath,
+                  result: _result,
                   onLockIn: () => Navigator.of(context).pop(ScanOutcome.lockIn),
                   onSave: () => Navigator.of(context).pop(ScanOutcome.save),
                   onRetake: _retake,
@@ -320,6 +333,7 @@ class _Viewfinder extends StatelessWidget {
     required this.starting,
     required this.error,
     required this.capturedImagePath,
+    required this.result,
     required this.onLockIn,
     required this.onSave,
     required this.onRetake,
@@ -331,6 +345,7 @@ class _Viewfinder extends StatelessWidget {
   final bool starting;
   final String? error;
   final String? capturedImagePath;
+  final ScanSolveResult? result;
   final VoidCallback onLockIn;
   final VoidCallback onSave;
   final VoidCallback onRetake;
@@ -440,7 +455,7 @@ class _Viewfinder extends StatelessWidget {
                 ),
               ),
             ),
-          if (phase == _Phase.result)
+          if (phase == _Phase.result && result != null)
             Positioned(
               left: 16,
               right: 16,
@@ -459,12 +474,15 @@ class _Viewfinder extends StatelessWidget {
                       children: [
                         const Icon(Icons.auto_awesome, size: 15, color: LI.accent),
                         const SizedBox(width: 8),
-                        Text('6 problems found',
-                            style: LI.text(12.5, w: FontWeight.w700, c: LI.accent)),
+                        Text(
+                          '${result!.problems.length} '
+                          '${result!.problems.length == 1 ? 'problem' : 'problems'} found',
+                          style: LI.text(12.5, w: FontWeight.w700, c: LI.accent),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Text('Algebra II · Worksheet 7 — quadratics and factoring.',
+                    Text('${result!.subject} · ${result!.title}',
                         style: LI.text(12.5, c: LI.inkA(0.6), h: 1.45)),
                     const SizedBox(height: 12),
                     Row(
