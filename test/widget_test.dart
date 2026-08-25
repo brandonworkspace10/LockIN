@@ -7,6 +7,6 @@ void main() {
     await tester.pumpWidget(const LockedInApp());
 
     expect(find.text('Classes'), findsWidgets);
-    expect(find.text('Algebra II'), findsOneWidget);
+    expect(find.text('Math'), findsOneWidget);
   });
 }

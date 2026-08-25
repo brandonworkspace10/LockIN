@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'class_detail_screen.dart';
 
 class ClassesScreen extends StatelessWidget {
   const ClassesScreen({super.key});
@@ -45,57 +46,62 @@ class _ClassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: LI.card(),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: LI.accentA(0.13),
-              borderRadius: BorderRadius.circular(12),
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => ClassDetailScreen(schoolClass: data)),
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: LI.card(),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: data.color.withAlpha(33),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(data.icon, size: 22, color: data.color),
             ),
-            child: Text(data.tag, style: LI.display(14, w: FontWeight.w700, c: LI.accent)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        data.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: LI.text(14, w: FontWeight.w700),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          data.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: LI.text(14, w: FontWeight.w700),
+                        ),
                       ),
-                    ),
-                    Text('${(data.progress * 100).round()}%',
-                        style: LI.text(11.5, w: FontWeight.w700, c: LI.inkA(0.5))),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(data.meta, style: LI.text(11.5, c: LI.inkA(0.54))),
-                const SizedBox(height: 7),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(100),
-                  child: LinearProgressIndicator(
-                    value: data.progress,
-                    minHeight: 4,
-                    backgroundColor: LI.inkA(0.08),
-                    valueColor: const AlwaysStoppedAnimation(LI.accent),
+                      Text('${(data.progress * 100).round()}%',
+                          style: LI.text(11.5, w: FontWeight.w700, c: LI.inkA(0.5))),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 5),
+                  Text(data.meta, style: LI.text(11.5, c: LI.inkA(0.54))),
+                  const SizedBox(height: 7),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(100),
+                    child: LinearProgressIndicator(
+                      value: data.progress,
+                      minHeight: 4,
+                      backgroundColor: LI.inkA(0.08),
+                      valueColor: AlwaysStoppedAnimation(data.color),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Icon(Icons.chevron_right_rounded, size: 20, color: LI.inkA(0.4)),
-        ],
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right_rounded, size: 20, color: LI.inkA(0.4)),
+          ],
+        ),
       ),
     );
   }

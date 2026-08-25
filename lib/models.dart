@@ -2,11 +2,24 @@ import 'package:flutter/material.dart';
 import 'theme.dart';
 
 class SchoolClass {
-  const SchoolClass(this.tag, this.name, this.meta, this.progress);
+  const SchoolClass(
+    this.tag,
+    this.name,
+    this.course,
+    this.meta,
+    this.progress,
+    this.icon,
+    this.color,
+    this.topics,
+  );
   final String tag;
-  final String name;
+  final String name; // subject overview, e.g. "Math"
+  final String course; // the actual class, e.g. "Algebra II"
   final String meta;
   final double progress; // 0..1
+  final IconData icon;
+  final Color color;
+  final List<String> topics;
 }
 
 enum ScanKind { pdf, photo, text }
@@ -57,10 +70,46 @@ class SolveStep {
 /// Mock content — swap for real repositories/API later.
 class MockData {
   static const classes = <SchoolClass>[
-    SchoolClass('A2', 'Algebra II', 'Period 3 · 8 scans · 42 cards', 0.68),
-    SchoolClass('CH', 'Chemistry', 'Period 5 · 5 scans · 30 cards', 0.41),
-    SchoolClass('US', 'US History', 'Period 1 · 6 scans · 24 cards', 0.25),
-    SchoolClass('EL', 'English Lit', 'Period 6 · 3 scans · 18 cards', 0.80),
+    SchoolClass(
+      'MA',
+      'Math',
+      'Algebra II',
+      'Algebra II · Period 3 · 8 scans · 42 cards',
+      0.68,
+      Icons.functions_rounded,
+      LI.accent,
+      ['Quadratic Equations', 'Functions', 'Systems of Equations', 'Polynomials'],
+    ),
+    SchoolClass(
+      'SC',
+      'Science',
+      'Chemistry',
+      'Chemistry · Period 5 · 5 scans · 30 cards',
+      0.41,
+      Icons.science_rounded,
+      LI.violet,
+      ['Chemical Reactions', 'Cell Respiration', 'Lab Safety', 'The Periodic Table'],
+    ),
+    SchoolClass(
+      'HI',
+      'History',
+      'US History',
+      'US History · Period 1 · 6 scans · 24 cards',
+      0.25,
+      Icons.account_balance_rounded,
+      LI.amber,
+      ['Reconstruction', 'The Federalist Papers', 'The Civil War', 'Westward Expansion'],
+    ),
+    SchoolClass(
+      'EN',
+      'English',
+      'English Lit',
+      'English Lit · Period 6 · 3 scans · 18 cards',
+      0.80,
+      Icons.menu_book_rounded,
+      LI.green,
+      ['The Crucible', 'Essay Writing', 'Poetry Analysis', 'Grammar & Style'],
+    ),
   ];
 
   static const scansToday = <ScanItem>[
