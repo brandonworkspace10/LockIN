@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:camera/camera.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -11,10 +12,14 @@ enum ScanOutcome { lockIn, save }
 
 enum _Phase { idle, reading, result }
 
-/// Full-bleed camera shell. Live preview via the `camera` package fills the
-/// whole screen behind a floating top bar, frame guide, and bottom controls
-/// — with a photo-library fallback (image_picker) for devices/simulators
-/// without a real camera.
+/// Surfaces that used to be plain white now carry a soft orange tint, in
+/// place of LI.surface, so buttons/cards read as part of this screen rather
+/// than generic white chrome floating over the camera.
+const _tint = LI.accentSoft;
+
+/// Camera shell for the four scan modes. Photo/Assignment show a full-bleed
+/// live camera behind floating controls; PDF and Paste replace the camera
+/// entirely with an upload panel or a paste-and-ask chat.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
 
@@ -37,6 +42,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   ScanSolveResult? _result;
 
   static const _modes = ['Photo', 'PDF', 'Paste', 'Assignment'];
+
+  bool get _showCamera => _mode == 'Photo' || _mode == 'Assignment';
 
   @override
   void initState() {
@@ -196,11 +203,15 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       setState(() => _phase = _Phase.idle);
-      final message = e is AiServiceException ? e.message : "Couldn't read that page.";
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      _showError(e);
     }
+  }
+
+  void _showError(Object e) {
+    final message = e is AiServiceException ? e.message : "Couldn't read that page.";
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _retake() {
@@ -211,20 +222,28 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     });
   }
 
+  void _setMode(String mode) {
+    if (mode == _mode) return;
+    setState(() => _mode = mode);
+  }
+
   @override
   Widget build(BuildContext context) {
+    void onLockIn() => Navigator.of(context).pop(ScanOutcome.lockIn);
+    void onSave() => Navigator.of(context).pop(ScanOutcome.save);
+
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: _showCamera ? Colors.black : LI.bg,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Full-bleed: live camera / captured image / loading / error.
-          _CameraBackground(
-            controller: _controller,
-            starting: _cameraStarting,
-            error: _cameraError,
-            capturedImagePath: _capturedImagePath,
-          ),
+          if (_showCamera)
+            _CameraBackground(
+              controller: _controller,
+              starting: _cameraStarting,
+              error: _cameraError,
+              capturedImagePath: _capturedImagePath,
+            ),
           SafeArea(
             child: Column(
               children: [
@@ -235,6 +254,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                       _CircleButton(
                         icon: Icons.close_rounded,
                         onTap: () => Navigator.of(context).pop(),
+                        onDark: _showCamera,
                       ),
                       Expanded(
                         child: Center(
@@ -242,7 +262,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                             padding:
                                 const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                             decoration: BoxDecoration(
-                              color: LI.surface.withAlpha(230),
+                              color: _showCamera ? _tint.withAlpha(230) : _tint,
                               borderRadius: BorderRadius.circular(100),
                             ),
                             child: Text('Scan',
@@ -250,49 +270,70 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
-                      _CircleButton(
-                        icon: _flashOn ? Icons.bolt_rounded : Icons.bolt_outlined,
-                        active: _flashOn,
-                        onTap: _toggleFlash,
-                      ),
+                      if (_showCamera)
+                        _CircleButton(
+                          icon: _flashOn ? Icons.bolt_rounded : Icons.bolt_outlined,
+                          active: _flashOn,
+                          onTap: _toggleFlash,
+                          onDark: true,
+                        )
+                      else
+                        const SizedBox(width: 36),
                     ],
                   ),
                 ),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (_capturedImagePath == null && _cameraError == null)
-                          const _FrameGuide(),
-                        Center(
-                          child: _CenterStatus(
-                            phase: _phase,
-                            error: _cameraError,
-                            hasImage: _capturedImagePath != null,
-                            onUsePhotos: _pickFromGallery,
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: _showCamera
+                        ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (_capturedImagePath == null && _cameraError == null)
+                                const _FrameGuide(),
+                              Center(
+                                child: _CenterStatus(
+                                  phase: _phase,
+                                  error: _cameraError,
+                                  hasImage: _capturedImagePath != null,
+                                  onUsePhotos: _pickFromGallery,
+                                ),
+                              ),
+                            ],
+                          )
+                        : _mode == 'PDF'
+                            ? _DocumentUploadPanel(
+                                ai: _ai,
+                                onLockIn: onLockIn,
+                                onSave: onSave,
+                              )
+                            : _PasteChatPanel(ai: _ai),
                   ),
                 ),
-                if (_phase == _Phase.result && _result != null)
-                  _ResultCard(
-                    result: _result!,
-                    onRetake: _retake,
-                    onLockIn: () => Navigator.of(context).pop(ScanOutcome.lockIn),
-                    onSave: () => Navigator.of(context).pop(ScanOutcome.save),
-                  )
+                if (_showCamera)
+                  if (_phase == _Phase.result && _result != null)
+                    _ResultCard(
+                      result: _result!,
+                      onRetake: _retake,
+                      onLockIn: onLockIn,
+                      onSave: onSave,
+                    )
+                  else
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _ModeChips(modes: _modes, selected: _mode, onSelected: _setMode),
+                        _ShutterRow(
+                          onGallery: _pickFromGallery,
+                          onShoot: _shoot,
+                          onFlip: _cameras.length > 1 ? _flipCamera : null,
+                        ),
+                      ],
+                    )
                 else
-                  _BottomControls(
-                    modes: _modes,
-                    selectedMode: _mode,
-                    onModeSelected: (m) => setState(() => _mode = m),
-                    onGallery: _pickFromGallery,
-                    onShoot: _shoot,
-                    onFlip: _cameras.length > 1 ? _flipCamera : null,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _ModeChips(modes: _modes, selected: _mode, onSelected: _setMode),
                   ),
               ],
             ),
@@ -469,7 +510,7 @@ class _ResultCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(15),
         decoration: BoxDecoration(
-          color: LI.surface,
+          color: _tint,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: LI.accentA(0.3)),
         ),
@@ -548,90 +589,405 @@ class _ResultCard extends StatelessWidget {
   }
 }
 
-class _BottomControls extends StatelessWidget {
-  const _BottomControls({
-    required this.modes,
-    required this.selectedMode,
-    required this.onModeSelected,
-    required this.onGallery,
-    required this.onShoot,
-    required this.onFlip,
-  });
+class _ModeChips extends StatelessWidget {
+  const _ModeChips({required this.modes, required this.selected, required this.onSelected});
 
   final List<String> modes;
-  final String selectedMode;
-  final ValueChanged<String> onModeSelected;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Wrap(
+        spacing: 10,
+        alignment: WrapAlignment.center,
+        children: [
+          for (final m in modes)
+            GestureDetector(
+              onTap: () => onSelected(m),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                decoration: BoxDecoration(
+                  color: selected == m ? LI.accent : _tint,
+                  borderRadius: BorderRadius.circular(100),
+                  border: Border.all(color: selected == m ? LI.accent : LI.border),
+                ),
+                child: Text(
+                  m,
+                  style: LI.text(12.5,
+                      w: FontWeight.w700, c: selected == m ? Colors.white : LI.inkA(0.66)),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShutterRow extends StatelessWidget {
+  const _ShutterRow({required this.onGallery, required this.onShoot, required this.onFlip});
+
   final VoidCallback onGallery;
   final VoidCallback onShoot;
   final VoidCallback? onFlip;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Wrap(
-            spacing: 10,
-            children: [
-              for (final m in modes)
-                GestureDetector(
-                  onTap: () => onModeSelected(m),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: selectedMode == m ? LI.accent : LI.surface,
-                      borderRadius: BorderRadius.circular(100),
-                      border: Border.all(
-                          color: selectedMode == m ? LI.accent : LI.border),
-                    ),
-                    child: Text(
-                      m,
-                      style: LI.text(12.5,
-                          w: FontWeight.w700,
-                          c: selectedMode == m ? Colors.white : LI.inkA(0.66)),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(34, 4, 34, 22),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _SquareButton(icon: Icons.photo_outlined, onTap: onGallery),
-              GestureDetector(
-                onTap: onShoot,
-                child: Container(
-                  width: 74,
-                  height: 74,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: LI.accentA(0.45), width: 3),
-                  ),
-                  child: Container(
-                    width: 58,
-                    height: 58,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: LI.accent,
-                      boxShadow: [
-                        BoxShadow(
-                            color: LI.accentA(0.3), blurRadius: 22, offset: const Offset(0, 8)),
-                      ],
-                    ),
-                  ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(34, 4, 34, 22),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          _SquareButton(icon: Icons.photo_outlined, onTap: onGallery),
+          GestureDetector(
+            onTap: onShoot,
+            child: Container(
+              width: 74,
+              height: 74,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: LI.accentA(0.45), width: 3),
+              ),
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: LI.accent,
+                  boxShadow: [
+                    BoxShadow(color: LI.accentA(0.3), blurRadius: 22, offset: const Offset(0, 8)),
+                  ],
                 ),
               ),
-              _SquareButton(icon: Icons.flip_camera_ios_outlined, onTap: onFlip),
+            ),
+          ),
+          _SquareButton(icon: Icons.flip_camera_ios_outlined, onTap: onFlip),
+        ],
+      ),
+    );
+  }
+}
+
+/// PDF-upload mode: pick a document, solve it, show the same result card.
+class _DocumentUploadPanel extends StatefulWidget {
+  const _DocumentUploadPanel({required this.ai, required this.onLockIn, required this.onSave});
+
+  final AiService ai;
+  final VoidCallback onLockIn;
+  final VoidCallback onSave;
+
+  @override
+  State<_DocumentUploadPanel> createState() => _DocumentUploadPanelState();
+}
+
+class _DocumentUploadPanelState extends State<_DocumentUploadPanel> {
+  bool _loading = false;
+  String? _fileName;
+  ScanSolveResult? _result;
+
+  Future<void> _pick() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+    );
+    final path = picked?.files.single.path;
+    if (path == null) return;
+    setState(() {
+      _loading = true;
+      _fileName = picked!.files.single.name;
+      _result = null;
+    });
+    try {
+      final result = await widget.ai.solveDocument(File(path));
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      final message = e is AiServiceException ? e.message : "Couldn't read that document.";
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  void _reset() => setState(() {
+        _result = null;
+        _fileName = null;
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    if (_result != null) {
+      return Column(
+        children: [
+          const Spacer(),
+          _ResultCard(
+            result: _result!,
+            onRetake: _reset,
+            onLockIn: widget.onLockIn,
+            onSave: widget.onSave,
+          ),
+        ],
+      );
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 30),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: LI.accentA(0.16), shape: BoxShape.circle),
+              child: const Icon(Icons.picture_as_pdf_outlined, size: 28, color: LI.accentDeep),
+            ),
+            const SizedBox(height: 16),
+            Text(_fileName ?? 'Upload a document',
+                textAlign: TextAlign.center, style: LI.display(17)),
+            const SizedBox(height: 6),
+            Text('A PDF of your homework, worksheet, or notes.',
+                textAlign: TextAlign.center, style: LI.text(13, c: LI.inkA(0.55), h: 1.4)),
+            const SizedBox(height: 22),
+            if (_loading)
+              const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.6, color: LI.accent),
+              )
+            else
+              GestureDetector(
+                onTap: _pick,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+                  decoration: BoxDecoration(color: LI.accent, borderRadius: BorderRadius.circular(14)),
+                  child: Text('Choose PDF', style: LI.text(14, w: FontWeight.w700, c: Colors.white)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Paste-mode chat: paste reference text once, then ask questions about it.
+class _PasteChatPanel extends StatefulWidget {
+  const _PasteChatPanel({required this.ai});
+
+  final AiService ai;
+
+  @override
+  State<_PasteChatPanel> createState() => _PasteChatPanelState();
+}
+
+class _PasteChatPanelState extends State<_PasteChatPanel> {
+  final _pasteController = TextEditingController();
+  final _questionController = TextEditingController();
+  final _scrollController = ScrollController();
+  String? _referenceText;
+  final List<ChatTurn> _turns = [];
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _pasteController.dispose();
+    _questionController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _startChat() {
+    final text = _pasteController.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      _referenceText = text;
+      _turns.clear();
+    });
+  }
+
+  Future<void> _ask() async {
+    final question = _questionController.text.trim();
+    if (question.isEmpty || _sending || _referenceText == null) return;
+    setState(() {
+      _turns.add(ChatTurn(fromUser: true, text: question));
+      _sending = true;
+    });
+    _questionController.clear();
+    _scrollToEnd();
+    try {
+      final answer =
+          await widget.ai.answerAboutText(referenceText: _referenceText!, history: _turns);
+      if (!mounted) return;
+      setState(() {
+        _turns.add(ChatTurn(fromUser: false, text: answer));
+        _sending = false;
+      });
+      _scrollToEnd();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      final message = e is AiServiceException ? e.message : "Couldn't get an answer.";
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_referenceText == null) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.content_paste_rounded, size: 30, color: LI.accentDeep),
+          const SizedBox(height: 14),
+          Text('Paste your homework or notes', style: LI.display(17), textAlign: TextAlign.center),
+          const SizedBox(height: 6),
+          Text('Ask questions about it once it\'s in.',
+              textAlign: TextAlign.center, style: LI.text(13, c: LI.inkA(0.55))),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(
+              color: _tint,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: LI.border),
+            ),
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              controller: _pasteController,
+              maxLines: 6,
+              minLines: 4,
+              style: LI.text(13.5),
+              decoration: InputDecoration.collapsed(
+                hintText: 'Paste text here…',
+                hintStyle: LI.text(13.5, c: LI.inkA(0.4)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          GestureDetector(
+            onTap: _startChat,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              width: double.infinity,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: LI.accent, borderRadius: BorderRadius.circular(14)),
+              child: Text('Start', style: LI.text(14, w: FontWeight.w700, c: Colors.white)),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.separated(
+            controller: _scrollController,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: _turns.length + (_sending ? 1 : 0),
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (context, i) {
+              if (i >= _turns.length) {
+                return const Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.2, color: LI.accent),
+                  ),
+                );
+              }
+              final t = _turns[i];
+              return _ChatBubble(text: t.text, mine: t.fromUser);
+            },
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: _tint,
+            borderRadius: BorderRadius.circular(100),
+            border: Border.all(color: LI.border),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _questionController,
+                  style: LI.text(13.5),
+                  decoration: InputDecoration.collapsed(
+                    hintText: 'Ask a question…',
+                    hintStyle: LI.text(13.5, c: LI.inkA(0.4)),
+                  ),
+                  onSubmitted: (_) => _ask(),
+                ),
+              ),
+              GestureDetector(
+                onTap: _sending ? null : _ask,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: const BoxDecoration(color: LI.accent, shape: BoxShape.circle),
+                  child: const Icon(Icons.arrow_upward_rounded, size: 18, color: Colors.white),
+                ),
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ChatBubble extends StatelessWidget {
+  const _ChatBubble({required this.text, required this.mine});
+  final String text;
+  final bool mine;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: mine ? LI.accentA(0.16) : _tint,
+            border: Border.all(color: mine ? LI.accentA(0.3) : LI.border),
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(16),
+              topRight: const Radius.circular(16),
+              bottomLeft: Radius.circular(mine ? 16 : 5),
+              bottomRight: Radius.circular(mine ? 5 : 16),
+            ),
+          ),
+          child: Text(text, style: LI.text(13.5, w: mine ? FontWeight.w600 : FontWeight.w500, h: 1.4)),
+        ),
+      ),
     );
   }
 }
@@ -670,10 +1026,16 @@ class _Corner extends StatelessWidget {
 }
 
 class _CircleButton extends StatelessWidget {
-  const _CircleButton({required this.icon, this.onTap, this.active = false});
+  const _CircleButton({
+    required this.icon,
+    this.onTap,
+    this.active = false,
+    this.onDark = false,
+  });
   final IconData icon;
   final VoidCallback? onTap;
   final bool active;
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
@@ -683,7 +1045,7 @@ class _CircleButton extends StatelessWidget {
         width: 36,
         height: 36,
         decoration: BoxDecoration(
-          color: active ? LI.accent : LI.surface.withAlpha(230),
+          color: active ? LI.accent : (onDark ? _tint.withAlpha(230) : _tint),
           shape: BoxShape.circle,
           border: Border.all(color: active ? LI.accent : LI.border),
         ),
@@ -706,7 +1068,7 @@ class _SquareButton extends StatelessWidget {
         width: 44,
         height: 44,
         decoration: BoxDecoration(
-          color: LI.surface.withAlpha(230),
+          color: _tint.withAlpha(230),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: LI.borderStrong),
         ),
