@@ -278,6 +278,18 @@ class AiService {
     );
   }
 
+  /// General study chat — not scoped to a class or subject (the Voice tab).
+  Future<String> generalChat({required List<ChatTurn> history}) {
+    return _chat(
+      systemPrompt: 'You are Locked In, a friendly, encouraging study buddy for a '
+          'student in 6th grade through college. Explain concepts clearly with a '
+          'small example when it helps, walk through steps for problems rather '
+          'than just giving an answer, and keep answers focused and '
+          'conversational — this is a spoken-style chat, not an essay.',
+      history: history,
+    );
+  }
+
   static const _walkthroughSchema = {
     'type': 'object',
     'properties': {
@@ -348,18 +360,29 @@ class AiService {
     return text;
   }
 
-  /// "Step by step" mode — one worked example problem, solved.
-  Future<TopicWalkthrough> stepByStepExample({required String subject, required String topic}) async {
+  /// "Step by step" mode — one worked example problem, solved. If the
+  /// student supplied their own problem, solve that instead of picking one.
+  Future<TopicWalkthrough> stepByStepExample({
+    required String subject,
+    required String topic,
+    String? studentExample,
+  }) async {
+    final hasOwn = studentExample != null && studentExample.trim().isNotEmpty;
+    final instruction = hasOwn
+        ? 'The student wrote this problem themselves for "$topic" from $subject: '
+            '"${studentExample.trim()}". Solve exactly that problem in short '
+            "numbered steps a student can follow, ending with the final answer. "
+            "If it isn't quite a well-formed $topic problem, adapt it into the "
+            'closest sensible one rather than refusing.'
+        : 'Write one representative practice problem for "$topic" from $subject, '
+            'then solve it in short numbered steps a student can follow, ending with '
+            'the final answer.';
     final response = await _post({
       'contents': [
         {
           'role': 'user',
           'parts': [
-            {
-              'text': 'Write one representative practice problem for "$topic" from $subject, '
-                  'then solve it in short numbered steps a student can follow, ending with '
-                  'the final answer.',
-            },
+            {'text': instruction},
           ],
         },
       ],
@@ -378,19 +401,31 @@ class AiService {
     }
   }
 
-  /// "Scenario" mode — a real-world situation that applies the topic.
-  Future<TopicScenario> scenarioFor({required String subject, required String topic}) async {
+  /// "Scenario" mode — a real-world situation that applies the topic. If the
+  /// student supplied their own scenario/question, build around that instead.
+  Future<TopicScenario> scenarioFor({
+    required String subject,
+    required String topic,
+    String? studentPrompt,
+  }) async {
+    final hasOwn = studentPrompt != null && studentPrompt.trim().isNotEmpty;
+    final instruction = hasOwn
+        ? 'The student wrote this scenario or question themselves, related to '
+            '"$topic" from $subject: "${studentPrompt.trim()}". Use it as the '
+            'scenario (lightly tidy the wording if needed, but keep their idea), '
+            'and if it doesn\'t already end in a specific question, add one. '
+            'Separately explain the approach — how to think through it and reach '
+            'the answer — without just handing over a bare final answer.'
+        : 'Write a short, relatable real-world scenario that puts "$topic" from '
+            '$subject to use, ending with one specific question the student should '
+            'answer. Separately explain the approach — how to think through it and '
+            'reach the answer — without just handing over a bare final answer.';
     final response = await _post({
       'contents': [
         {
           'role': 'user',
           'parts': [
-            {
-              'text': 'Write a short, relatable real-world scenario that puts "$topic" from '
-                  '$subject to use, ending with one specific question the student should '
-                  'answer. Separately explain the approach — how to think through it and '
-                  'reach the answer — without just handing over a bare final answer.',
-            },
+            {'text': instruction},
           ],
         },
       ],
