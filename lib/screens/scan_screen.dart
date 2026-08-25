@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:camera/camera.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -689,16 +689,15 @@ class _DocumentUploadPanelState extends State<_DocumentUploadPanel> {
   String? _fileName;
   ScanSolveResult? _result;
 
+  static const _pdfTypeGroup = XTypeGroup(label: 'PDFs', extensions: ['pdf']);
+
   Future<void> _pick() async {
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-    );
-    final path = picked?.files.single.path;
-    if (path == null) return;
+    final picked = await openFile(acceptedTypeGroups: [_pdfTypeGroup]);
+    if (picked == null) return;
+    final path = picked.path;
     setState(() {
       _loading = true;
-      _fileName = picked!.files.single.name;
+      _fileName = picked.name;
       _result = null;
     });
     try {

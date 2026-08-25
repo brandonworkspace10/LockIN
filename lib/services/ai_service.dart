@@ -74,23 +74,25 @@ class AiServiceException implements Exception {
   String toString() => message;
 }
 
-/// Reads homework — a photo, a PDF, or pasted text — via the Claude API and
-/// either solves it or answers questions about it.
+/// Reads homework — a photo, a PDF, or pasted text — via the free-tier
+/// Gemini API and either solves it or answers questions about it.
 ///
 /// SECURITY: the API key is compiled into the app through --dart-define and
 /// is extractable from the shipped binary — anyone can pull it out of the
-/// .ipa/.apk with standard tooling. Calling Anthropic directly from the
-/// client like this is fine for local development only. Before shipping,
-/// move this request behind a backend you control (it holds the key and
-/// forwards the image/PDF/text) so the key never reaches a device.
+/// .ipa/.apk with standard tooling. Calling Google directly from the client
+/// like this is fine for local development only. Before shipping, either
+/// move this request behind a backend you control, or switch to Firebase AI
+/// Logic (Google's recommended client-side path — auths via your Firebase
+/// project instead of a raw key) so the key never reaches a device.
 class AiService {
   AiService({http.Client? client}) : _client = client ?? http.Client();
 
   final http.Client _client;
 
-  static const _apiKey = String.fromEnvironment('ANTHROPIC_API_KEY');
-  static const _endpoint = 'https://api.anthropic.com/v1/messages';
-  static const _model = 'claude-opus-5';
+  static const _apiKey = String.fromEnvironment('GEMINI_API_KEY');
+  static const _model = 'gemini-3.6-flash';
+  static const _baseUrl =
+      'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent';
 
   static const _solveSchema = {
     'type': 'object',
@@ -113,12 +115,10 @@ class AiService {
                   'body': {'type': 'string'},
                 },
                 'required': ['title', 'body'],
-                'additionalProperties': false,
               },
             },
           },
           'required': ['problem', 'answer', 'steps'],
-          'additionalProperties': false,
         },
       },
       'flashcards': {
@@ -130,12 +130,10 @@ class AiService {
             'back': {'type': 'string'},
           },
           'required': ['front', 'back'],
-          'additionalProperties': false,
         },
       },
     },
     'required': ['subject', 'title', 'problems', 'flashcards'],
-    'additionalProperties': false,
   };
 
   static const _solveInstruction =
@@ -151,59 +149,46 @@ class AiService {
   /// Solve a photographed page (camera capture or gallery pick).
   Future<ScanSolveResult> solve(File image) async {
     final bytes = await image.readAsBytes();
-    return _solveFromContent([
+    return _solveFromParts([
       {
-        'type': 'image',
-        'source': {
-          'type': 'base64',
-          'media_type': _imageMediaTypeFor(image.path),
+        'inline_data': {
+          'mime_type': _imageMediaTypeFor(image.path),
           'data': base64Encode(bytes),
         },
       },
-      {
-        'type': 'text',
-        'text': "This is a photo of a student's homework or worksheet. $_solveInstruction",
-      },
+      {'text': "This is a photo of a student's homework or worksheet. $_solveInstruction"},
     ]);
   }
 
   /// Solve an uploaded PDF (worksheet, handout, notes).
   Future<ScanSolveResult> solveDocument(File pdf) async {
     final bytes = await pdf.readAsBytes();
-    return _solveFromContent([
+    return _solveFromParts([
       {
-        'type': 'document',
-        'source': {
-          'type': 'base64',
-          'media_type': 'application/pdf',
-          'data': base64Encode(bytes),
-        },
+        'inline_data': {'mime_type': 'application/pdf', 'data': base64Encode(bytes)},
       },
-      {
-        'type': 'text',
-        'text': "This is a PDF of a student's homework or worksheet. $_solveInstruction",
-      },
+      {'text': "This is a PDF of a student's homework or worksheet. $_solveInstruction"},
     ]);
   }
 
-  Future<ScanSolveResult> _solveFromContent(List<Map<String, dynamic>> content) async {
+  Future<ScanSolveResult> _solveFromParts(List<Map<String, dynamic>> parts) async {
     final response = await _post({
-      'model': _model,
-      'max_tokens': 16000,
-      'output_config': {
-        'format': {'type': 'json_schema', 'schema': _solveSchema},
-      },
-      'messages': [
-        {'role': 'user', 'content': content},
+      'contents': [
+        {'role': 'user', 'parts': parts},
       ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _solveSchema,
+        'maxOutputTokens': 16384,
+      },
     });
 
-    final textBlock = _firstTextBlock(response);
-    if (textBlock == null) {
+    final text = _firstText(response);
+    if (text == null) {
       throw AiServiceException("Locked In couldn't read that page. Try again.");
     }
     try {
-      final parsed = jsonDecode(textBlock) as Map<String, dynamic>;
+      final parsed = jsonDecode(text) as Map<String, dynamic>;
       return ScanSolveResult.fromJson(parsed);
     } catch (_) {
       throw AiServiceException("Locked In couldn't make sense of that page.");
@@ -214,22 +199,53 @@ class AiService {
   Future<String> answerAboutText({
     required String referenceText,
     required List<ChatTurn> history,
-  }) async {
-    final response = await _post({
-      'model': _model,
-      'max_tokens': 4096,
-      'system': 'You are Locked In, a friendly study tutor. The student pasted this '
+  }) {
+    return _chat(
+      systemPrompt: 'You are Locked In, a friendly study tutor. The student pasted this '
           'from their homework or notes:\n\n"""\n$referenceText\n"""\n\n'
           'Answer their questions about it clearly and concisely. Walk through '
           'steps for math or science problems rather than just stating an '
           'answer.',
-      'messages': [
+      history: history,
+    );
+  }
+
+  /// Answer a question inside a class's mini AI-teacher chat, scoped to one topic.
+  Future<String> chatAboutTopic({
+    required String subject,
+    required String topic,
+    required List<ChatTurn> history,
+  }) {
+    return _chat(
+      systemPrompt: 'You are Locked In, a friendly, encouraging $subject teacher. The '
+          'student wants help with "$topic". Explain concepts clearly with a small '
+          'example when it helps, walk through steps for problems rather than just '
+          'giving an answer, and check that they\'re following along. Keep answers '
+          'focused — this is a chat, not an essay.',
+      history: history,
+    );
+  }
+
+  Future<String> _chat({required String systemPrompt, required List<ChatTurn> history}) async {
+    final response = await _post({
+      'systemInstruction': {
+        'parts': [
+          {'text': systemPrompt},
+        ],
+      },
+      'contents': [
         for (final turn in history)
-          {'role': turn.fromUser ? 'user' : 'assistant', 'content': turn.text},
+          {
+            'role': turn.fromUser ? 'user' : 'model',
+            'parts': [
+              {'text': turn.text},
+            ],
+          },
       ],
+      'generationConfig': {'maxOutputTokens': 2048},
     });
 
-    final text = _firstTextBlock(response);
+    final text = _firstText(response);
     if (text == null) {
       throw AiServiceException("Locked In didn't have an answer for that.");
     }
@@ -240,18 +256,17 @@ class AiService {
     if (!hasApiKey) {
       throw AiServiceException(
         'No API key configured. Run with '
-        '--dart-define=ANTHROPIC_API_KEY=sk-ant-...',
+        '--dart-define=GEMINI_API_KEY=...',
       );
     }
 
     http.Response response;
     try {
       response = await _client.post(
-        Uri.parse(_endpoint),
+        Uri.parse(_baseUrl),
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': _apiKey,
-          'anthropic-version': '2023-06-01',
+          'x-goog-api-key': _apiKey,
         },
         body: jsonEncode(body),
       );
@@ -267,11 +282,15 @@ class AiService {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  String? _firstTextBlock(Map<String, dynamic> response) {
-    final content = response['content'] as List;
-    for (final block in content) {
-      final b = block as Map<String, dynamic>;
-      if (b['type'] == 'text') return b['text'] as String;
+  String? _firstText(Map<String, dynamic> response) {
+    final candidates = response['candidates'] as List?;
+    if (candidates == null || candidates.isEmpty) return null;
+    final content = (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
+    final parts = content?['parts'] as List?;
+    if (parts == null) return null;
+    for (final part in parts) {
+      final p = part as Map<String, dynamic>;
+      if (p['text'] is String) return p['text'] as String;
     }
     return null;
   }
@@ -293,8 +312,12 @@ class AiService {
     } catch (_) {
       // fall through to the generic message below
     }
-    if (response.statusCode == 401) return 'That API key was rejected.';
-    if (response.statusCode == 429) return "Locked In's AI is busy — try again in a moment.";
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      return 'That API key was rejected.';
+    }
+    if (response.statusCode == 429) {
+      return "Locked In's AI is busy — try again in a moment.";
+    }
     return 'Request failed (${response.statusCode}).';
   }
 }

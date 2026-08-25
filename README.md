@@ -20,15 +20,15 @@ Five-slot bottom bar with a raised camera button in the centre:
 ```bash
 flutter create . --org com.lockedin --platforms=ios,android
 flutter pub get
-flutter run --dart-define=ANTHROPIC_API_KEY=sk-ant-...
+flutter run --dart-define=GEMINI_API_KEY=...
 ```
 
 `flutter create .` regenerates the `ios/` and `android/` folders around this
 `lib/` — it will not overwrite existing Dart or `pubspec.yaml`.
 
-The scan/solve flow needs `ANTHROPIC_API_KEY` at run time (see AI solve
-below) — omit it and the app still runs, but scanning shows an inline error
-instead of a result.
+The scan/solve flow needs `GEMINI_API_KEY` at run time (see AI solve below,
+free key at aistudio.google.com/apikey) — omit it and the app still runs,
+but scanning shows an inline error instead of a result.
 
 ## Structure
 
@@ -37,7 +37,7 @@ lib/
   main.dart              app + HomeShell + bottom bar with centre FAB
   theme.dart             LI design tokens (ember accent, light base, type)
   models.dart            SchoolClass / ScanItem / Flashcard / SolveStep + mock data
-  services/ai_service.dart  Claude API call: photo in, solved problems + flashcards out
+  services/ai_service.dart  Gemini API call: photo/PDF/text in, solved problems + flashcards out
   widgets/common.dart    ScreenHeader, SectionTitle, Pill, SearchBarStub, DashedAction
   screens/
     classes_screen.dart
@@ -67,15 +67,25 @@ strings are in `ios/Runner/Info.plist` and
 
 ### AI solve (OCR + step-by-step solutions)
 
-A captured or picked photo is sent straight to the Claude API
-(`lib/services/ai_service.dart`) — one vision request that reads the page
-and returns structured JSON (subject, title, each problem's steps, and a
-few flashcards) via `output_config.format`. No separate OCR step; Claude
-reads the handwriting/print and solves it in the same call.
+A captured/picked photo, an uploaded PDF, or pasted text is sent straight to
+the free-tier **Gemini API** (`lib/services/ai_service.dart`, model
+`gemini-3.6-flash`) — one vision/text request that reads the page and
+returns structured JSON (subject, title, each problem's steps, and a few
+flashcards) via `generationConfig.responseSchema`. No separate OCR step;
+Gemini reads the handwriting/print and solves it in the same call. The
+Paste-mode chat (`answerAboutText`) is a second, freeform (non-schema) call
+that answers follow-up questions grounded in the pasted text.
 
-**This calls Anthropic directly from the device, with the API key compiled
-in via `--dart-define`.** That's fine for local development — the key is
-still extractable from a built app/binary by anyone who has it, so **do not
-ship this to the App/Play Store as-is.** Before release, put a small backend
-between the app and Anthropic (it holds the key, the app calls your backend)
-so the key never reaches a device.
+Free tier is generous for a personal project (roughly 1,500 requests/day,
+15/minute as of writing) but is rate-limited, not unlimited — get a key at
+[aistudio.google.com/apikey](https://aistudio.google.com/apikey), no card
+required.
+
+**This calls Google directly from the device, with the API key compiled in
+via `--dart-define`.** That's fine for local development — the key is still
+extractable from a built app/binary by anyone who has it, so **do not ship
+this to the App/Play Store as-is.** Before release, either put a small
+backend between the app and Google (it holds the key, the app calls your
+backend), or switch to **Firebase AI Logic** — Google's recommended
+client-side path, which authenticates via your Firebase project instead of
+an embedded key.
