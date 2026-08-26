@@ -202,7 +202,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _phase = _Phase.idle);
+      setState(() {
+        _phase = _Phase.idle;
+        _capturedImagePath = null;
+      });
       _showError(e);
     }
   }

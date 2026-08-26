@@ -150,6 +150,13 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
   final _ownExampleController = TextEditingController();
   final _ownScenarioController = TextEditingController();
 
+  /// Bumped on every topic/mode switch. In-flight requests started before a
+  /// switch capture the generation they belong to and check it again before
+  /// touching visible state or the cache key — otherwise a slow response
+  /// for an abandoned topic/mode can land on top of (and be saved under)
+  /// whatever the student switched to next.
+  int _requestGen = 0;
+
   SchoolClass get _class => widget.schoolClass;
 
   @override
@@ -172,16 +179,20 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
     super.dispose();
   }
 
-  String _key(_Mode mode) => 'learn:${_class.tag}:$_topic:${mode.name}';
+  String _key(_Mode mode, [String? topic]) => 'learn:${_class.tag}:${topic ?? _topic}:${mode.name}';
 
   void _selectTopic(String topic) {
     if (topic == _topic) return;
+    _requestGen++;
+    _ownExampleController.clear();
+    _ownScenarioController.clear();
     setState(() => _topic = topic);
     _loadForCurrentSelection();
   }
 
   void _selectMode(_Mode mode) {
     if (mode == _mode) return;
+    _requestGen++;
     setState(() => _mode = mode);
     _loadForCurrentSelection();
   }
@@ -263,26 +274,30 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
   }
 
   Future<void> _generateExplain() async {
+    final gen = _requestGen;
+    final topic = _topic;
     setState(() {
       _loading = true;
       _explainText = null;
     });
     try {
-      final text = await _ai.explainTopic(subject: _class.name, topic: _topic);
+      final text = await _ai.explainTopic(subject: _class.name, topic: topic);
+      await _storage?.saveJson(_key(_Mode.explain, topic), text);
       if (!mounted) return;
       setState(() {
-        _explainText = text;
         _loading = false;
+        if (gen == _requestGen) _explainText = text;
       });
-      await _storage?.saveJson(_key(_Mode.explain), text);
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      _showError(e);
+      if (gen == _requestGen) _showError(e);
     }
   }
 
   Future<void> _generateStepByStep({String? studentExample}) async {
+    final gen = _requestGen;
+    final topic = _topic;
     setState(() {
       _loading = true;
       _walkthrough = null;
@@ -290,25 +305,29 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
     try {
       final walkthrough = await _ai.stepByStepExample(
         subject: _class.name,
-        topic: _topic,
+        topic: topic,
         studentExample: studentExample,
       );
+      await _storage?.saveJson(_key(_Mode.stepByStep, topic), walkthrough.toJson());
       if (!mounted) return;
       setState(() {
-        _walkthrough = walkthrough;
-        _stepsShown = 1;
         _loading = false;
+        if (gen == _requestGen) {
+          _walkthrough = walkthrough;
+          _stepsShown = 1;
+        }
       });
-      _ownExampleController.clear();
-      await _storage?.saveJson(_key(_Mode.stepByStep), walkthrough.toJson());
+      if (gen == _requestGen) _ownExampleController.clear();
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      _showError(e);
+      if (gen == _requestGen) _showError(e);
     }
   }
 
   Future<void> _generateScenario({String? studentPrompt}) async {
+    final gen = _requestGen;
+    final topic = _topic;
     setState(() {
       _loading = true;
       _scenario = null;
@@ -316,68 +335,78 @@ class _ClassDetailScreenState extends State<ClassDetailScreen> {
     try {
       final scenario = await _ai.scenarioFor(
         subject: _class.name,
-        topic: _topic,
+        topic: topic,
         studentPrompt: studentPrompt,
       );
+      await _storage?.saveJson(_key(_Mode.scenario, topic), scenario.toJson());
       if (!mounted) return;
       setState(() {
-        _scenario = scenario;
-        _showApproach = false;
         _loading = false;
+        if (gen == _requestGen) {
+          _scenario = scenario;
+          _showApproach = false;
+        }
       });
-      _ownScenarioController.clear();
-      await _storage?.saveJson(_key(_Mode.scenario), scenario.toJson());
+      if (gen == _requestGen) _ownScenarioController.clear();
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      _showError(e);
+      if (gen == _requestGen) _showError(e);
     }
   }
 
   Future<void> _generateFlashcards() async {
+    final gen = _requestGen;
+    final topic = _topic;
     setState(() {
       _loading = true;
       _flashcards = null;
     });
     try {
-      final cards = await _ai.flashcardsForTopic(subject: _class.name, topic: _topic);
+      final cards = await _ai.flashcardsForTopic(subject: _class.name, topic: topic);
+      await _storage?.saveJson(_key(_Mode.flashcards, topic), cards.map((c) => c.toJson()).toList());
       if (!mounted) return;
       setState(() {
-        _flashcards = cards;
-        _cardIndex = 0;
-        _cardFlipped = false;
         _loading = false;
+        if (gen == _requestGen) {
+          _flashcards = cards;
+          _cardIndex = 0;
+          _cardFlipped = false;
+        }
       });
-      await _storage?.saveJson(_key(_Mode.flashcards), cards.map((c) => c.toJson()).toList());
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      _showError(e);
+      if (gen == _requestGen) _showError(e);
     }
   }
 
   Future<void> _askChat() async {
     final question = _questionController.text.trim();
     if (question.isEmpty || _chatSending) return;
+    final gen = _requestGen;
+    final topic = _topic;
+    final askedTurns = [..._chatTurns, ChatTurn(fromUser: true, text: question)];
     setState(() {
-      _chatTurns = [..._chatTurns, ChatTurn(fromUser: true, text: question)];
+      if (gen == _requestGen) _chatTurns = askedTurns;
       _chatSending = true;
     });
     _questionController.clear();
-    _scrollToEnd();
+    if (gen == _requestGen) _scrollToEnd();
     try {
-      final answer = await _ai.chatAboutTopic(subject: _class.name, topic: _topic, history: _chatTurns);
+      final answer = await _ai.chatAboutTopic(subject: _class.name, topic: topic, history: askedTurns);
+      final answeredTurns = [...askedTurns, ChatTurn(fromUser: false, text: answer)];
+      await _storage?.saveJson(_key(_Mode.chat, topic), answeredTurns.map((t) => t.toJson()).toList());
       if (!mounted) return;
       setState(() {
-        _chatTurns = [..._chatTurns, ChatTurn(fromUser: false, text: answer)];
         _chatSending = false;
+        if (gen == _requestGen) _chatTurns = answeredTurns;
       });
-      await _storage?.saveJson(_key(_Mode.chat), _chatTurns.map((t) => t.toJson()).toList());
-      _scrollToEnd();
+      if (gen == _requestGen) _scrollToEnd();
     } catch (e) {
       if (!mounted) return;
       setState(() => _chatSending = false);
-      _showError(e);
+      if (gen == _requestGen) _showError(e);
     }
   }
 
