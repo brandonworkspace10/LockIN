@@ -48,9 +48,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   String? _lastQuestion;
   String? _lastAnswer;
 
-  static const _modes = ['Photo', 'PDF', 'Paste', 'Assignment'];
+  static const _modes = ['Photo', 'PDF', 'Paste'];
 
-  bool get _showCamera => _mode == 'Photo' || _mode == 'Assignment';
+  bool get _showCamera => _mode == 'Photo';
 
   @override
   void initState() {
@@ -480,7 +480,6 @@ class _ModeRail extends StatelessWidget {
     'Photo': Icons.photo_camera_outlined,
     'PDF': Icons.picture_as_pdf_outlined,
     'Paste': Icons.content_paste_rounded,
-    'Assignment': Icons.assignment_outlined,
   };
 
   @override
