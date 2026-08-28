@@ -240,21 +240,6 @@ class AiService {
     }
   }
 
-  /// Answer a follow-up question grounded in pasted text (the Paste-mode chat).
-  Future<String> answerAboutText({
-    required String referenceText,
-    required List<ChatTurn> history,
-  }) {
-    return _chat(
-      systemPrompt: 'You are Locked In, a friendly study tutor. The student pasted this '
-          'from their homework or notes:\n\n"""\n$referenceText\n"""\n\n'
-          'Answer their questions about it clearly and concisely. Walk through '
-          'steps for math or science problems rather than just stating an '
-          'answer.',
-      history: history,
-    );
-  }
-
   /// Answer a question inside a class's mini AI-teacher chat, scoped to one topic.
   Future<String> chatAboutTopic({
     required String subject,

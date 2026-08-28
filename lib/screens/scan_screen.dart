@@ -18,10 +18,10 @@ enum _Phase { idle, reading, result }
 /// than generic white chrome floating over the camera.
 const _tint = LI.accentSoft;
 
-/// Camera shell for the four scan modes. Photo/Assignment show a full-bleed
-/// live camera behind floating glass controls — a right-side mode rail, a
-/// quick-ask bar, and the shutter cluster. PDF and Paste replace the camera
-/// entirely with an upload panel or a paste-and-ask chat.
+/// Camera shell for the two scan modes. Photo shows a full-bleed live
+/// camera behind floating glass controls — a right-side mode rail, a
+/// quick-ask bar, and the shutter cluster. PDF replaces the camera
+/// entirely with a document-upload panel.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
 
@@ -48,7 +48,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   String? _lastQuestion;
   String? _lastAnswer;
 
-  static const _modes = ['Photo', 'PDF', 'Paste'];
+  static const _modes = ['Photo', 'PDF'];
 
   bool get _showCamera => _mode == 'Photo';
 
@@ -333,9 +333,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     ),
                     Expanded(
                       child: Padding(
-                        padding: _showCamera
-                            ? const EdgeInsets.fromLTRB(20, 10, 68, 10)
-                            : const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        padding: const EdgeInsets.fromLTRB(20, 10, 68, 10),
                         child: _showCamera
                             ? Stack(
                                 fit: StackFit.expand,
@@ -352,24 +350,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                                   ),
                                 ],
                               )
-                            : Column(
-                                children: [
-                                  _InlineModeRow(
-                                    modes: _modes,
-                                    selected: _mode,
-                                    onSelected: _setMode,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Expanded(
-                                    child: _mode == 'PDF'
-                                        ? _DocumentUploadPanel(
-                                            ai: _ai,
-                                            onLockIn: onLockIn,
-                                            onSave: onSave,
-                                          )
-                                        : _PasteChatPanel(ai: _ai),
-                                  ),
-                                ],
+                            : _DocumentUploadPanel(
+                                ai: _ai,
+                                onLockIn: onLockIn,
+                                onSave: onSave,
                               ),
                       ),
                     ),
@@ -413,20 +397,19 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                       const SizedBox(height: 12),
                   ],
                 ),
-                if (_showCamera)
-                  Positioned(
-                    right: 14,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: _ModeRail(
-                        modes: _modes,
-                        selected: _mode,
-                        onSelected: _setMode,
-                        onLight: false,
-                      ),
+                Positioned(
+                  right: 14,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: _ModeRail(
+                      modes: _modes,
+                      selected: _mode,
+                      onSelected: _setMode,
+                      onLight: !_showCamera,
                     ),
                   ),
+                ),
               ],
             ),
           ),
@@ -494,7 +477,6 @@ class _ModeRail extends StatelessWidget {
   static const _icons = <String, IconData>{
     'Photo': Icons.photo_camera_outlined,
     'PDF': Icons.picture_as_pdf_outlined,
-    'Paste': Icons.content_paste_rounded,
   };
 
   @override
@@ -520,56 +502,6 @@ class _ModeRail extends StatelessWidget {
             if (m != modes.last) const SizedBox(height: 16),
           ],
         ],
-      ),
-    );
-  }
-}
-
-/// Compact, non-floating mode switcher for PDF/Paste — those panels have
-/// no camera to float glass controls over, so this sits inline at the top
-/// instead of overlapping the paste box / chat like the floating rail did.
-class _InlineModeRow extends StatelessWidget {
-  const _InlineModeRow({required this.modes, required this.selected, required this.onSelected});
-
-  final List<String> modes;
-  final String selected;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(color: _tint, borderRadius: BorderRadius.circular(100)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final m in modes) ...[
-              GestureDetector(
-                onTap: () => onSelected(m),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: m == selected ? LI.accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(100),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(_ModeRail._icons[m] ?? Icons.circle_outlined,
-                          size: 15, color: m == selected ? Colors.white : LI.inkA(0.6)),
-                      const SizedBox(width: 6),
-                      Text(m,
-                          style: LI.text(12.5,
-                              w: FontWeight.w700, c: m == selected ? Colors.white : LI.inkA(0.6))),
-                    ],
-                  ),
-                ),
-              ),
-              if (m != modes.last) const SizedBox(width: 2),
-            ],
-          ],
-        ),
       ),
     );
   }
@@ -1086,218 +1018,6 @@ class _DocumentUploadPanelState extends State<_DocumentUploadPanel> {
                 ),
               ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Paste-mode chat: paste reference text once, then ask questions about it.
-class _PasteChatPanel extends StatefulWidget {
-  const _PasteChatPanel({required this.ai});
-
-  final AiService ai;
-
-  @override
-  State<_PasteChatPanel> createState() => _PasteChatPanelState();
-}
-
-class _PasteChatPanelState extends State<_PasteChatPanel> {
-  final _pasteController = TextEditingController();
-  final _questionController = TextEditingController();
-  final _scrollController = ScrollController();
-  String? _referenceText;
-  final List<ChatTurn> _turns = [];
-  bool _sending = false;
-
-  @override
-  void dispose() {
-    _pasteController.dispose();
-    _questionController.dispose();
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  void _startChat() {
-    final text = _pasteController.text.trim();
-    if (text.isEmpty) return;
-    setState(() {
-      _referenceText = text;
-      _turns.clear();
-    });
-  }
-
-  Future<void> _ask() async {
-    final question = _questionController.text.trim();
-    if (question.isEmpty || _sending || _referenceText == null) return;
-    setState(() {
-      _turns.add(ChatTurn(fromUser: true, text: question));
-      _sending = true;
-    });
-    _questionController.clear();
-    _scrollToEnd();
-    try {
-      final answer =
-          await widget.ai.answerAboutText(referenceText: _referenceText!, history: _turns);
-      if (!mounted) return;
-      setState(() {
-        _turns.add(ChatTurn(fromUser: false, text: answer));
-        _sending = false;
-      });
-      _scrollToEnd();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _sending = false);
-      final message = e is AiServiceException ? e.message : "Couldn't get an answer.";
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
-    }
-  }
-
-  void _scrollToEnd() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_referenceText == null) {
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.content_paste_rounded, size: 30, color: LI.accentDeep),
-          const SizedBox(height: 14),
-          Text('Paste your homework or notes', style: LI.display(17), textAlign: TextAlign.center),
-          const SizedBox(height: 6),
-          Text('Ask questions about it once it\'s in.',
-              textAlign: TextAlign.center, style: LI.text(13, c: LI.inkA(0.55))),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              color: _tint,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: LI.border),
-            ),
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: _pasteController,
-              maxLines: 6,
-              minLines: 4,
-              style: LI.text(13.5),
-              decoration: InputDecoration.collapsed(
-                hintText: 'Paste text here…',
-                hintStyle: LI.text(13.5, c: LI.inkA(0.4)),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          GestureDetector(
-            onTap: _startChat,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              width: double.infinity,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: LI.accent, borderRadius: BorderRadius.circular(14)),
-              child: Text('Start', style: LI.text(14, w: FontWeight.w700, c: Colors.white)),
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      children: [
-        Expanded(
-          child: ListView.separated(
-            controller: _scrollController,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: _turns.length + (_sending ? 1 : 0),
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, i) {
-              if (i >= _turns.length) {
-                return const Align(
-                  alignment: Alignment.centerLeft,
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.2, color: LI.accent),
-                  ),
-                );
-              }
-              final t = _turns[i];
-              return _ChatBubble(text: t.text, mine: t.fromUser);
-            },
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: _tint,
-            borderRadius: BorderRadius.circular(100),
-            border: Border.all(color: LI.border),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _questionController,
-                  style: LI.text(13.5),
-                  decoration: InputDecoration.collapsed(
-                    hintText: 'Ask a question…',
-                    hintStyle: LI.text(13.5, c: LI.inkA(0.4)),
-                  ),
-                  onSubmitted: (_) => _ask(),
-                ),
-              ),
-              GestureDetector(
-                onTap: _sending ? null : _ask,
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: const BoxDecoration(color: LI.accent, shape: BoxShape.circle),
-                  child: const Icon(Icons.arrow_upward_rounded, size: 18, color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ChatBubble extends StatelessWidget {
-  const _ChatBubble({required this.text, required this.mine});
-  final String text;
-  final bool mine;
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: mine ? LI.accentA(0.16) : _tint,
-            border: Border.all(color: mine ? LI.accentA(0.3) : LI.border),
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(16),
-              topRight: const Radius.circular(16),
-              bottomLeft: Radius.circular(mine ? 16 : 5),
-              bottomRight: Radius.circular(mine ? 5 : 16),
-            ),
-          ),
-          child: Text(text, style: LI.text(13.5, w: mine ? FontWeight.w600 : FontWeight.w500, h: 1.4)),
         ),
       ),
     );
