@@ -27,6 +27,12 @@ class ScanProblem {
             .map((s) => SolveStep.fromJson(s as Map<String, dynamic>))
             .toList(),
       );
+
+  Map<String, dynamic> toJson() => {
+        'problem': problem,
+        'answer': answer,
+        'steps': steps.map((s) => s.toJson()).toList(),
+      };
 }
 
 class ScanFlashcard {
@@ -62,9 +68,16 @@ class ScanSolveResult {
             .map((f) => ScanFlashcard.fromJson(f as Map<String, dynamic>))
             .toList(),
       );
+
+  Map<String, dynamic> toJson() => {
+        'subject': subject,
+        'title': title,
+        'problems': problems.map((p) => p.toJson()).toList(),
+        'flashcards': flashcards.map((f) => f.toJson()).toList(),
+      };
 }
 
-/// One turn in a paste-and-ask (or mini-teacher) chat.
+/// One turn in a general chat (the Voice tab).
 class ChatTurn {
   const ChatTurn({required this.fromUser, required this.text});
   final bool fromUser;
@@ -76,42 +89,6 @@ class ChatTurn {
   Map<String, dynamic> toJson() => {'fromUser': fromUser, 'text': text};
 }
 
-/// A worked example generated for a topic — "Step by step" mode.
-class TopicWalkthrough {
-  const TopicWalkthrough({required this.problem, required this.steps, required this.answer});
-  final String problem;
-  final List<SolveStep> steps;
-  final String answer;
-
-  factory TopicWalkthrough.fromJson(Map<String, dynamic> json) => TopicWalkthrough(
-        problem: json['problem'] as String,
-        answer: json['answer'] as String,
-        steps: (json['steps'] as List)
-            .map((s) => SolveStep.fromJson(s as Map<String, dynamic>))
-            .toList(),
-      );
-
-  Map<String, dynamic> toJson() =>
-      {'problem': problem, 'answer': answer, 'steps': steps.map((s) => s.toJson()).toList()};
-}
-
-/// A real-world application question generated for a topic — "Scenario" mode.
-class TopicScenario {
-  const TopicScenario({required this.scenario, required this.question, required this.approach});
-  final String scenario;
-  final String question;
-  final String approach;
-
-  factory TopicScenario.fromJson(Map<String, dynamic> json) => TopicScenario(
-        scenario: json['scenario'] as String,
-        question: json['question'] as String,
-        approach: json['approach'] as String,
-      );
-
-  Map<String, dynamic> toJson() =>
-      {'scenario': scenario, 'question': question, 'approach': approach};
-}
-
 class AiServiceException implements Exception {
   AiServiceException(this.message);
   final String message;
@@ -119,8 +96,9 @@ class AiServiceException implements Exception {
   String toString() => message;
 }
 
-/// Reads homework — a photo, a PDF, or pasted text — via the free-tier
-/// Gemini API and either solves it or answers questions about it.
+/// Reads a photographed or uploaded homework page via the free-tier Gemini
+/// API and solves it — subject, title, worked steps, and flashcards, all
+/// in one call. Also backs the Voice tab's general chat.
 ///
 /// SECURITY: the API key is compiled into the app through --dart-define and
 /// is extractable from the shipped binary — anyone can pull it out of the
@@ -240,29 +218,6 @@ class AiService {
     }
   }
 
-  /// Answer a question inside a class's mini AI-teacher chat, scoped to one topic.
-  Future<String> chatAboutTopic({
-    required String subject,
-    required String topic,
-    required List<ChatTurn> history,
-  }) {
-    return _chat(
-      systemPrompt: 'You are Locked In, a friendly, encouraging $subject teacher. The '
-          'student wants help with "$topic". Explain concepts clearly with a small '
-          'example when it helps, walk through steps for problems rather than just '
-          'giving an answer, and check that they\'re following along. Keep answers '
-          'focused — this is a chat, not an essay.\n\n'
-          'Stay strictly inside $topic and closely related $subject concepts a '
-          'student would need to understand it. If the student asks about a '
-          'different subject, a different topic, or anything unrelated to '
-          'schoolwork (general chit-chat, other apps, personal advice, etc.), '
-          'don\'t answer it — briefly say that\'s outside this $topic chat and '
-          'invite them to ask something about $topic instead. This applies even '
-          'if you know the answer.',
-      history: history,
-    );
-  }
-
   /// General study chat — not scoped to a class or subject (the Voice tab).
   Future<String> generalChat({required List<ChatTurn> history}) {
     return _chat(
@@ -273,194 +228,6 @@ class AiService {
           'conversational — this is a spoken-style chat, not an essay.',
       history: history,
     );
-  }
-
-  static const _walkthroughSchema = {
-    'type': 'object',
-    'properties': {
-      'problem': {'type': 'string'},
-      'answer': {'type': 'string'},
-      'steps': {
-        'type': 'array',
-        'items': {
-          'type': 'object',
-          'properties': {
-            'title': {'type': 'string'},
-            'body': {'type': 'string'},
-          },
-          'required': ['title', 'body'],
-        },
-      },
-    },
-    'required': ['problem', 'answer', 'steps'],
-  };
-
-  static const _scenarioSchema = {
-    'type': 'object',
-    'properties': {
-      'scenario': {'type': 'string'},
-      'question': {'type': 'string'},
-      'approach': {'type': 'string'},
-    },
-    'required': ['scenario', 'question', 'approach'],
-  };
-
-  static const _flashcardsSchema = {
-    'type': 'object',
-    'properties': {
-      'cards': {
-        'type': 'array',
-        'items': {
-          'type': 'object',
-          'properties': {
-            'front': {'type': 'string'},
-            'back': {'type': 'string'},
-          },
-          'required': ['front', 'back'],
-        },
-      },
-    },
-    'required': ['cards'],
-  };
-
-  /// "Explain" mode — a short, plain-language lesson on the topic.
-  Future<String> explainTopic({required String subject, required String topic}) async {
-    final response = await _post({
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {
-              'text': 'Explain "$topic" from $subject to a student in 2-3 short paragraphs. '
-                  'Be clear and encouraging, include one simple example, and skip headers '
-                  'or markdown formatting — just plain explanatory text.',
-            },
-          ],
-        },
-      ],
-      'generationConfig': {'maxOutputTokens': 2048},
-    });
-    final text = _firstText(response);
-    if (text == null) throw AiServiceException("Locked In couldn't explain that.");
-    return text;
-  }
-
-  /// "Step by step" mode — one worked example problem, solved. If the
-  /// student supplied their own problem, solve that instead of picking one.
-  Future<TopicWalkthrough> stepByStepExample({
-    required String subject,
-    required String topic,
-    String? studentExample,
-  }) async {
-    final hasOwn = studentExample != null && studentExample.trim().isNotEmpty;
-    final instruction = hasOwn
-        ? 'The student wrote this problem themselves for "$topic" from $subject: '
-            '"${studentExample.trim()}". Solve exactly that problem in short '
-            "numbered steps a student can follow, ending with the final answer. "
-            "If it isn't quite a well-formed $topic problem, adapt it into the "
-            'closest sensible one rather than refusing.'
-        : 'Write one representative practice problem for "$topic" from $subject, '
-            'then solve it in short numbered steps a student can follow, ending with '
-            'the final answer.';
-    final response = await _post({
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {'text': instruction},
-          ],
-        },
-      ],
-      'generationConfig': {
-        'responseMimeType': 'application/json',
-        'responseSchema': _walkthroughSchema,
-        'maxOutputTokens': 4096,
-      },
-    });
-    final text = _firstText(response);
-    if (text == null) throw AiServiceException("Locked In couldn't build an example for that.");
-    try {
-      return TopicWalkthrough.fromJson(jsonDecode(text) as Map<String, dynamic>);
-    } catch (_) {
-      throw AiServiceException("Locked In couldn't build an example for that.");
-    }
-  }
-
-  /// "Scenario" mode — a real-world situation that applies the topic. If the
-  /// student supplied their own scenario/question, build around that instead.
-  Future<TopicScenario> scenarioFor({
-    required String subject,
-    required String topic,
-    String? studentPrompt,
-  }) async {
-    final hasOwn = studentPrompt != null && studentPrompt.trim().isNotEmpty;
-    final instruction = hasOwn
-        ? 'The student wrote this scenario or question themselves, related to '
-            '"$topic" from $subject: "${studentPrompt.trim()}". Use it as the '
-            'scenario (lightly tidy the wording if needed, but keep their idea), '
-            'and if it doesn\'t already end in a specific question, add one. '
-            'Separately explain the approach — how to think through it and reach '
-            'the answer — without just handing over a bare final answer.'
-        : 'Write a short, relatable real-world scenario that puts "$topic" from '
-            '$subject to use, ending with one specific question the student should '
-            'answer. Separately explain the approach — how to think through it and '
-            'reach the answer — without just handing over a bare final answer.';
-    final response = await _post({
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {'text': instruction},
-          ],
-        },
-      ],
-      'generationConfig': {
-        'responseMimeType': 'application/json',
-        'responseSchema': _scenarioSchema,
-        'maxOutputTokens': 2048,
-      },
-    });
-    final text = _firstText(response);
-    if (text == null) throw AiServiceException("Locked In couldn't build a scenario for that.");
-    try {
-      return TopicScenario.fromJson(jsonDecode(text) as Map<String, dynamic>);
-    } catch (_) {
-      throw AiServiceException("Locked In couldn't build a scenario for that.");
-    }
-  }
-
-  /// "Flashcards" mode — a fresh deck for the topic.
-  Future<List<ScanFlashcard>> flashcardsForTopic({
-    required String subject,
-    required String topic,
-  }) async {
-    final response = await _post({
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {
-              'text': 'Write 6 flashcards to help a student study "$topic" from $subject. '
-                  'front = a question or prompt testing one specific concept, back = a '
-                  'clear, concise answer.',
-            },
-          ],
-        },
-      ],
-      'generationConfig': {
-        'responseMimeType': 'application/json',
-        'responseSchema': _flashcardsSchema,
-        'maxOutputTokens': 4096,
-      },
-    });
-    final text = _firstText(response);
-    if (text == null) throw AiServiceException("Locked In couldn't make flashcards for that.");
-    try {
-      final cards = (jsonDecode(text) as Map<String, dynamic>)['cards'] as List;
-      return cards.map((c) => ScanFlashcard.fromJson(c as Map<String, dynamic>)).toList();
-    } catch (_) {
-      throw AiServiceException("Locked In couldn't make flashcards for that.");
-    }
   }
 
   Future<String> _chat({required String systemPrompt, required List<ChatTurn> history}) async {

@@ -1,11 +1,37 @@
 import 'package:flutter/material.dart';
 import '../models.dart';
+import '../services/scan_record_store.dart';
+import '../services/storage_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'class_detail_screen.dart';
 
-class ClassesScreen extends StatelessWidget {
+class ClassesScreen extends StatefulWidget {
   const ClassesScreen({super.key});
+
+  @override
+  State<ClassesScreen> createState() => _ClassesScreenState();
+}
+
+class _ClassesScreenState extends State<ClassesScreen> {
+  Map<String, int> _counts = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _loadCounts();
+  }
+
+  Future<void> _loadCounts() async {
+    final storage = await StorageService.instance();
+    if (!mounted) return;
+    final all = ScanRecordStore.loadAll(storage);
+    final counts = <String, int>{};
+    for (final record in all) {
+      counts[record.classTag] = (counts[record.classTag] ?? 0) + 1;
+    }
+    setState(() => _counts = counts);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,25 +57,30 @@ class ClassesScreen extends StatelessWidget {
         const SearchBarStub('Search your material'),
         const SizedBox(height: 18),
         for (final c in MockData.classes) ...[
-          _ClassCard(c),
+          _ClassCard(
+            data: c,
+            scanCount: _counts[c.tag] ?? 0,
+            onReturn: _loadCounts,
+          ),
           const SizedBox(height: 10),
         ],
-        const DashedAction(label: 'Add a class', icon: Icons.add_rounded),
       ],
     );
   }
 }
 
 class _ClassCard extends StatelessWidget {
-  const _ClassCard(this.data);
+  const _ClassCard({required this.data, required this.scanCount, required this.onReturn});
   final SchoolClass data;
+  final int scanCount;
+  final VoidCallback onReturn;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => ClassDetailScreen(schoolClass: data)),
-      ),
+      onTap: () => Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => ClassDetailScreen(schoolClass: data)))
+          .then((_) => onReturn()),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: LI.card(),
@@ -70,35 +101,24 @@ class _ClassCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          data.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: LI.text(14, w: FontWeight.w700),
-                        ),
-                      ),
-                      Text('${(data.progress * 100).round()}%',
-                          style: LI.text(11.5, w: FontWeight.w700, c: LI.inkA(0.5))),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Text(data.meta, style: LI.text(11.5, c: LI.inkA(0.54))),
-                  const SizedBox(height: 7),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(100),
-                    child: LinearProgressIndicator(
-                      value: data.progress,
-                      minHeight: 4,
-                      backgroundColor: LI.inkA(0.08),
-                      valueColor: AlwaysStoppedAnimation(data.color),
-                    ),
-                  ),
+                  Text(data.name, style: LI.text(14, w: FontWeight.w700)),
+                  const SizedBox(height: 3),
+                  Text(data.course, style: LI.text(11.5, c: LI.inkA(0.54))),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: data.color.withAlpha(28),
+                borderRadius: BorderRadius.circular(100),
+              ),
+              child: Text(
+                scanCount == 0 ? 'Empty' : '$scanCount ${scanCount == 1 ? 'scan' : 'scans'}',
+                style: LI.text(11.5, w: FontWeight.w700, c: data.color),
+              ),
+            ),
+            const SizedBox(width: 6),
             Icon(Icons.chevron_right_rounded, size: 20, color: LI.inkA(0.4)),
           ],
         ),

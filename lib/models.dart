@@ -1,25 +1,14 @@
 import 'package:flutter/material.dart';
+import 'services/ai_service.dart';
 import 'theme.dart';
 
 class SchoolClass {
-  const SchoolClass(
-    this.tag,
-    this.name,
-    this.course,
-    this.meta,
-    this.progress,
-    this.icon,
-    this.color,
-    this.topics,
-  );
+  const SchoolClass(this.tag, this.name, this.course, this.icon, this.color);
   final String tag;
   final String name; // subject overview, e.g. "Math"
   final String course; // the actual class, e.g. "Algebra II"
-  final String meta;
-  final double progress; // 0..1
   final IconData icon;
   final Color color;
-  final List<String> topics;
 }
 
 enum ScanKind { pdf, photo, text }
@@ -53,49 +42,43 @@ class ScanItem {
   final Color statusColor;
 }
 
+/// A solved scan filed under a class — the persisted record behind
+/// "scan a math problem, it lands in Math".
+class ScanRecord {
+  const ScanRecord({
+    required this.id,
+    required this.classTag,
+    required this.result,
+    required this.timestamp,
+  });
+
+  final String id;
+  final String classTag;
+  final ScanSolveResult result;
+  final int timestamp;
+
+  factory ScanRecord.fromJson(Map<String, dynamic> json) => ScanRecord(
+        id: json['id'] as String,
+        classTag: json['classTag'] as String,
+        result: ScanSolveResult.fromJson(json['result'] as Map<String, dynamic>),
+        timestamp: json['timestamp'] as int,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'classTag': classTag,
+        'result': result.toJson(),
+        'timestamp': timestamp,
+      };
+}
+
 /// Mock content — swap for real repositories/API later.
 class MockData {
   static const classes = <SchoolClass>[
-    SchoolClass(
-      'MA',
-      'Math',
-      'Algebra II',
-      'Algebra II · Period 3 · 8 scans · 42 cards',
-      0.68,
-      Icons.functions_rounded,
-      LI.accent,
-      ['Quadratic Equations', 'Functions', 'Systems of Equations', 'Polynomials'],
-    ),
-    SchoolClass(
-      'SC',
-      'Science',
-      'Chemistry',
-      'Chemistry · Period 5 · 5 scans · 30 cards',
-      0.41,
-      Icons.science_rounded,
-      LI.violet,
-      ['Chemical Reactions', 'Cell Respiration', 'Lab Safety', 'The Periodic Table'],
-    ),
-    SchoolClass(
-      'HI',
-      'History',
-      'US History',
-      'US History · Period 1 · 6 scans · 24 cards',
-      0.25,
-      Icons.account_balance_rounded,
-      LI.amber,
-      ['Reconstruction', 'The Federalist Papers', 'The Civil War', 'Westward Expansion'],
-    ),
-    SchoolClass(
-      'EN',
-      'English',
-      'English Lit',
-      'English Lit · Period 6 · 3 scans · 18 cards',
-      0.80,
-      Icons.menu_book_rounded,
-      LI.green,
-      ['The Crucible', 'Essay Writing', 'Poetry Analysis', 'Grammar & Style'],
-    ),
+    SchoolClass('MA', 'Math', 'Algebra II', Icons.functions_rounded, LI.accent),
+    SchoolClass('SC', 'Science', 'Chemistry', Icons.science_rounded, LI.violet),
+    SchoolClass('HI', 'History', 'US History', Icons.account_balance_rounded, LI.amber),
+    SchoolClass('EN', 'English', 'English Lit', Icons.menu_book_rounded, LI.green),
   ];
 
   static const scansToday = <ScanItem>[
@@ -138,4 +121,26 @@ class MockData {
       statusColor: LI.amber,
     ),
   ];
+
+  /// Matches a free-text AI-reported subject (e.g. "Algebra II", "Cell
+  /// Biology") to one of the four fixed classes, keyword-first. Falls back
+  /// to Math so a scan always lands somewhere instead of getting lost.
+  static SchoolClass matchClass(String subject) {
+    final s = subject.toLowerCase();
+    bool has(List<String> words) => words.any(s.contains);
+
+    if (has(['math', 'algebra', 'geometry', 'calculus', 'trig', 'statistics'])) {
+      return classes[0];
+    }
+    if (has(['science', 'chemistry', 'biology', 'physics', 'chem', 'bio'])) {
+      return classes[1];
+    }
+    if (has(['history', 'social studies', 'civics', 'government', 'geography'])) {
+      return classes[2];
+    }
+    if (has(['english', 'literature', 'language arts', 'writing', 'reading', 'lit'])) {
+      return classes[3];
+    }
+    return classes[0];
+  }
 }

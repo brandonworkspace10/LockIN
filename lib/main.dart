@@ -40,11 +40,11 @@ class _HomeShellState extends State<HomeShell> {
   void _goTo(int i) => setState(() => _tab = i);
 
   Future<void> _openScanner() async {
-    final result = await Navigator.of(context).push<ScanOutcome>(
+    final classTag = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const ScanScreen(), fullscreenDialog: true),
     );
-    if (!mounted || result == null) return;
-    _goTo(result == ScanOutcome.lockIn ? 1 : 2);
+    if (!mounted || classTag == null) return;
+    _goTo(0); // Classes tab — confirms where the scan landed
   }
 
   @override

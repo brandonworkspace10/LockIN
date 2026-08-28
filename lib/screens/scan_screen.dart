@@ -6,10 +6,11 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../models.dart';
 import '../services/ai_service.dart';
+import '../services/scan_record_store.dart';
+import '../services/storage_service.dart';
 import '../theme.dart';
-
-enum ScanOutcome { lockIn, save }
 
 enum _Phase { idle, reading, result }
 
@@ -233,6 +234,20 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     });
   }
 
+  /// Files a solved scan under whichever class matches its subject —
+  /// "scan a math problem, it lands in Math" — then closes the scanner.
+  Future<void> _addToClass(ScanSolveResult result) async {
+    final storage = await StorageService.instance();
+    final schoolClass = MockData.matchClass(result.subject);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await ScanRecordStore.add(
+      storage,
+      ScanRecord(id: '$now', classTag: schoolClass.tag, result: result, timestamp: now),
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(schoolClass.tag);
+  }
+
   void _setMode(String mode) {
     if (mode == _mode) return;
     setState(() => _mode = mode);
@@ -268,9 +283,6 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    void onLockIn() => Navigator.of(context).pop(ScanOutcome.lockIn);
-    void onSave() => Navigator.of(context).pop(ScanOutcome.save);
-
     return Scaffold(
       backgroundColor: _showCamera ? Colors.black : LI.bg,
       body: Stack(
@@ -352,8 +364,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                               )
                             : _DocumentUploadPanel(
                                 ai: _ai,
-                                onLockIn: onLockIn,
-                                onSave: onSave,
+                                onAdd: _addToClass,
                               ),
                       ),
                     ),
@@ -362,8 +373,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                         _ResultCard(
                           result: _result!,
                           onRetake: _retake,
-                          onLockIn: onLockIn,
-                          onSave: onSave,
+                          onAdd: () => _addToClass(_result!),
                         )
                       else
                         Column(
@@ -777,17 +787,16 @@ class _ResultCard extends StatelessWidget {
   const _ResultCard({
     required this.result,
     required this.onRetake,
-    required this.onLockIn,
-    required this.onSave,
+    required this.onAdd,
   });
 
   final ScanSolveResult result;
   final VoidCallback onRetake;
-  final VoidCallback onLockIn;
-  final VoidCallback onSave;
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) {
+    final schoolClass = MockData.matchClass(result.subject);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Container(
@@ -828,42 +837,25 @@ class _ResultCard extends StatelessWidget {
             Text('${result.subject} · ${result.title}',
                 style: LI.text(12.5, c: LI.inkA(0.6), h: 1.45)),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  flex: 14,
-                  child: GestureDetector(
-                    onTap: onLockIn,
-                    child: Container(
-                      height: 42,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: LI.accent,
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                      child: Text('Lock in',
-                          style: LI.text(13.5, w: FontWeight.w700, c: Colors.white)),
-                    ),
-                  ),
+            GestureDetector(
+              onTap: onAdd,
+              child: Container(
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: schoolClass.color,
+                  borderRadius: BorderRadius.circular(13),
                 ),
-                const SizedBox(width: 9),
-                Expanded(
-                  flex: 10,
-                  child: GestureDetector(
-                    onTap: onSave,
-                    child: Container(
-                      height: 42,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: LI.inkA(0.05),
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(color: LI.borderStrong),
-                      ),
-                      child: Text('Save', style: LI.text(13.5, w: FontWeight.w700)),
-                    ),
-                  ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(schoolClass.icon, size: 16, color: Colors.white),
+                    const SizedBox(width: 8),
+                    Text('Add to ${schoolClass.name}',
+                        style: LI.text(13.5, w: FontWeight.w700, c: Colors.white)),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
         ),
@@ -919,11 +911,10 @@ class _ShutterRow extends StatelessWidget {
 
 /// PDF-upload mode: pick a document, solve it, show the same result card.
 class _DocumentUploadPanel extends StatefulWidget {
-  const _DocumentUploadPanel({required this.ai, required this.onLockIn, required this.onSave});
+  const _DocumentUploadPanel({required this.ai, required this.onAdd});
 
   final AiService ai;
-  final VoidCallback onLockIn;
-  final VoidCallback onSave;
+  final ValueChanged<ScanSolveResult> onAdd;
 
   @override
   State<_DocumentUploadPanel> createState() => _DocumentUploadPanelState();
@@ -976,8 +967,7 @@ class _DocumentUploadPanelState extends State<_DocumentUploadPanel> {
           _ResultCard(
             result: _result!,
             onRetake: _reset,
-            onLockIn: widget.onLockIn,
-            onSave: widget.onSave,
+            onAdd: () => widget.onAdd(_result!),
           ),
         ],
       );
