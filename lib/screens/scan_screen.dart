@@ -333,7 +333,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     ),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 10, 68, 10),
+                        padding: _showCamera
+                            ? const EdgeInsets.fromLTRB(20, 10, 68, 10)
+                            : const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                         child: _showCamera
                             ? Stack(
                                 fit: StackFit.expand,
@@ -350,13 +352,25 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                                   ),
                                 ],
                               )
-                            : _mode == 'PDF'
-                                ? _DocumentUploadPanel(
-                                    ai: _ai,
-                                    onLockIn: onLockIn,
-                                    onSave: onSave,
-                                  )
-                                : _PasteChatPanel(ai: _ai),
+                            : Column(
+                                children: [
+                                  _InlineModeRow(
+                                    modes: _modes,
+                                    selected: _mode,
+                                    onSelected: _setMode,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Expanded(
+                                    child: _mode == 'PDF'
+                                        ? _DocumentUploadPanel(
+                                            ai: _ai,
+                                            onLockIn: onLockIn,
+                                            onSave: onSave,
+                                          )
+                                        : _PasteChatPanel(ai: _ai),
+                                  ),
+                                ],
+                              ),
                       ),
                     ),
                     if (_showCamera)
@@ -399,19 +413,20 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                       const SizedBox(height: 12),
                   ],
                 ),
-                Positioned(
-                  right: 14,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(
-                    child: _ModeRail(
-                      modes: _modes,
-                      selected: _mode,
-                      onSelected: _setMode,
-                      onLight: !_showCamera,
+                if (_showCamera)
+                  Positioned(
+                    right: 14,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _ModeRail(
+                        modes: _modes,
+                        selected: _mode,
+                        onSelected: _setMode,
+                        onLight: false,
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
@@ -505,6 +520,56 @@ class _ModeRail extends StatelessWidget {
             if (m != modes.last) const SizedBox(height: 16),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Compact, non-floating mode switcher for PDF/Paste — those panels have
+/// no camera to float glass controls over, so this sits inline at the top
+/// instead of overlapping the paste box / chat like the floating rail did.
+class _InlineModeRow extends StatelessWidget {
+  const _InlineModeRow({required this.modes, required this.selected, required this.onSelected});
+
+  final List<String> modes;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(color: _tint, borderRadius: BorderRadius.circular(100)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final m in modes) ...[
+              GestureDetector(
+                onTap: () => onSelected(m),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: m == selected ? LI.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_ModeRail._icons[m] ?? Icons.circle_outlined,
+                          size: 15, color: m == selected ? Colors.white : LI.inkA(0.6)),
+                      const SizedBox(width: 6),
+                      Text(m,
+                          style: LI.text(12.5,
+                              w: FontWeight.w700, c: m == selected ? Colors.white : LI.inkA(0.6))),
+                    ],
+                  ),
+                ),
+              ),
+              if (m != modes.last) const SizedBox(width: 2),
+            ],
+          ],
+        ),
       ),
     );
   }
