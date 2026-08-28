@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:camera/camera.dart';
 import 'package:file_selector/file_selector.dart';
@@ -18,7 +19,8 @@ enum _Phase { idle, reading, result }
 const _tint = LI.accentSoft;
 
 /// Camera shell for the four scan modes. Photo/Assignment show a full-bleed
-/// live camera behind floating controls; PDF and Paste replace the camera
+/// live camera behind floating glass controls — a left-side mode rail, a
+/// quick-ask bar, and the shutter cluster. PDF and Paste replace the camera
 /// entirely with an upload panel or a paste-and-ask chat.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
@@ -40,6 +42,11 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   String? _cameraError;
   String? _capturedImagePath;
   ScanSolveResult? _result;
+
+  final _askController = TextEditingController();
+  bool _asking = false;
+  String? _lastQuestion;
+  String? _lastAnswer;
 
   static const _modes = ['Photo', 'PDF', 'Paste', 'Assignment'];
 
@@ -140,6 +147,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller?.dispose();
+    _askController.dispose();
     super.dispose();
   }
 
@@ -185,7 +193,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     await _openCamera(_cameras[_cameraIndex]);
   }
 
-  /// Real capture (or gallery pick) landed — send it to Claude for OCR +
+  /// Real capture (or gallery pick) landed — send it to Gemini for OCR +
   /// step-by-step solving.
   Future<void> _solve(String path) async {
     setState(() {
@@ -230,6 +238,34 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     setState(() => _mode = mode);
   }
 
+  Future<void> _askQuestion() async {
+    final question = _askController.text.trim();
+    if (question.isEmpty || _asking) return;
+    setState(() {
+      _asking = true;
+      _lastQuestion = question;
+      _lastAnswer = null;
+    });
+    _askController.clear();
+    try {
+      final answer = await _ai.generalChat(history: [ChatTurn(fromUser: true, text: question)]);
+      if (!mounted) return;
+      setState(() {
+        _lastAnswer = answer;
+        _asking = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _asking = false);
+      _showError(e);
+    }
+  }
+
+  void _dismissAnswer() => setState(() {
+        _lastQuestion = null;
+        _lastAnswer = null;
+      });
+
   @override
   Widget build(BuildContext context) {
     void onLockIn() => Navigator.of(context).pop(ScanOutcome.lockIn);
@@ -248,99 +284,322 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
               capturedImagePath: _capturedImagePath,
             ),
           SafeArea(
-            child: Column(
+            child: Stack(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
-                  child: Row(
-                    children: [
-                      _CircleButton(
-                        icon: Icons.close_rounded,
-                        onTap: () => Navigator.of(context).pop(),
-                        onDark: _showCamera,
-                      ),
-                      Expanded(
-                        child: Center(
-                          child: Container(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _showCamera ? _tint.withAlpha(230) : _tint,
-                              borderRadius: BorderRadius.circular(100),
-                            ),
-                            child: Text('Scan',
-                                style: LI.text(13.5, w: FontWeight.w700)),
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+                      child: Row(
+                        children: [
+                          _CircleButton(
+                            icon: Icons.close_rounded,
+                            onTap: () => Navigator.of(context).pop(),
+                            glass: _showCamera,
                           ),
-                        ),
+                          Expanded(
+                            child: Center(
+                              child: _showCamera
+                                  ? _Glass(
+                                      borderRadius: 100,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 7),
+                                      child: Text('Scan',
+                                          style: LI.text(13.5,
+                                              w: FontWeight.w700, c: Colors.white)),
+                                    )
+                                  : Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: _tint,
+                                        borderRadius: BorderRadius.circular(100),
+                                      ),
+                                      child: Text('Scan', style: LI.text(13.5, w: FontWeight.w700)),
+                                    ),
+                            ),
+                          ),
+                          if (_showCamera)
+                            _CircleButton(
+                              icon: _flashOn ? Icons.bolt_rounded : Icons.bolt_outlined,
+                              active: _flashOn,
+                              onTap: _toggleFlash,
+                              glass: true,
+                            )
+                          else
+                            const SizedBox(width: 36),
+                        ],
                       ),
-                      if (_showCamera)
-                        _CircleButton(
-                          icon: _flashOn ? Icons.bolt_rounded : Icons.bolt_outlined,
-                          active: _flashOn,
-                          onTap: _toggleFlash,
-                          onDark: true,
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(68, 10, 20, 10),
+                        child: _showCamera
+                            ? Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (_capturedImagePath == null && _cameraError == null)
+                                    const _FrameGuide(),
+                                  Center(
+                                    child: _CenterStatus(
+                                      phase: _phase,
+                                      error: _cameraError,
+                                      hasImage: _capturedImagePath != null,
+                                      onUsePhotos: _pickFromGallery,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : _mode == 'PDF'
+                                ? _DocumentUploadPanel(
+                                    ai: _ai,
+                                    onLockIn: onLockIn,
+                                    onSave: onSave,
+                                  )
+                                : _PasteChatPanel(ai: _ai),
+                      ),
+                    ),
+                    if (_showCamera)
+                      if (_phase == _Phase.result && _result != null)
+                        _ResultCard(
+                          result: _result!,
+                          onRetake: _retake,
+                          onLockIn: onLockIn,
+                          onSave: onSave,
                         )
                       else
-                        const SizedBox(width: 36),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                    child: _showCamera
-                        ? Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (_capturedImagePath == null && _cameraError == null)
-                                const _FrameGuide(),
-                              Center(
-                                child: _CenterStatus(
-                                  phase: _phase,
-                                  error: _cameraError,
-                                  hasImage: _capturedImagePath != null,
-                                  onUsePhotos: _pickFromGallery,
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_lastAnswer != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                                child: _AskAnswer(
+                                  question: _lastQuestion ?? '',
+                                  answer: _lastAnswer!,
+                                  onDismiss: _dismissAnswer,
                                 ),
                               ),
-                            ],
-                          )
-                        : _mode == 'PDF'
-                            ? _DocumentUploadPanel(
-                                ai: _ai,
-                                onLockIn: onLockIn,
-                                onSave: onSave,
-                              )
-                            : _PasteChatPanel(ai: _ai),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                              child: _AskBar(
+                                controller: _askController,
+                                asking: _asking,
+                                onSubmit: _askQuestion,
+                              ),
+                            ),
+                            _ShutterRow(
+                              onGallery: _pickFromGallery,
+                              onShoot: _shoot,
+                              onFlip: _cameras.length > 1 ? _flipCamera : null,
+                            ),
+                          ],
+                        )
+                    else
+                      const SizedBox(height: 12),
+                  ],
+                ),
+                Positioned(
+                  left: 14,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: _LeftModeRail(modes: _modes, selected: _mode, onSelected: _setMode),
                   ),
                 ),
-                if (_showCamera)
-                  if (_phase == _Phase.result && _result != null)
-                    _ResultCard(
-                      result: _result!,
-                      onRetake: _retake,
-                      onLockIn: onLockIn,
-                      onSave: onSave,
-                    )
-                  else
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _ModeChips(modes: _modes, selected: _mode, onSelected: _setMode),
-                        _ShutterRow(
-                          onGallery: _pickFromGallery,
-                          onShoot: _shoot,
-                          onFlip: _cameras.length > 1 ? _flipCamera : null,
-                        ),
-                      ],
-                    )
-                else
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _ModeChips(modes: _modes, selected: _mode, onSelected: _setMode),
-                  ),
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Frosted-glass panel: blurs whatever's behind it (the live camera) and
+/// tints with a translucent white wash + hairline border.
+class _Glass extends StatelessWidget {
+  const _Glass({
+    required this.child,
+    this.borderRadius = 18,
+    this.padding,
+  });
+
+  final Widget child;
+  final double borderRadius;
+  final EdgeInsetsGeometry? padding;
+  static const _blur = 20.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: _blur, sigmaY: _blur),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: Colors.white.withAlpha(46),
+            borderRadius: BorderRadius.circular(borderRadius),
+            border: Border.all(color: Colors.white.withAlpha(90)),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Floating vertical mode switcher along the left edge — replaces the old
+/// horizontal chip row so it stays out of the way of the camera and works
+/// the same in every mode.
+class _LeftModeRail extends StatelessWidget {
+  const _LeftModeRail({required this.modes, required this.selected, required this.onSelected});
+
+  final List<String> modes;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  static const _icons = <String, IconData>{
+    'Photo': Icons.photo_camera_outlined,
+    'PDF': Icons.picture_as_pdf_outlined,
+    'Paste': Icons.content_paste_rounded,
+    'Assignment': Icons.assignment_outlined,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return _Glass(
+      borderRadius: 100,
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 9),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final m in modes) ...[
+            Semantics(
+              label: m,
+              button: true,
+              child: _RailButton(
+                icon: _icons[m] ?? Icons.circle_outlined,
+                active: m == selected,
+                onTap: () => onSelected(m),
+              ),
+            ),
+            if (m != modes.last) const SizedBox(height: 16),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RailButton extends StatelessWidget {
+  const _RailButton({required this.icon, required this.active, required this.onTap});
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 40,
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? LI.accent : Colors.transparent,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, size: 19, color: active ? Colors.white : Colors.white.withAlpha(220)),
+      ),
+    );
+  }
+}
+
+/// The quick-ask input bar floating above the shutter row.
+class _AskBar extends StatelessWidget {
+  const _AskBar({required this.controller, required this.asking, required this.onSubmit});
+
+  final TextEditingController controller;
+  final bool asking;
+  final VoidCallback onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Glass(
+      borderRadius: 100,
+      padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: controller,
+              style: LI.text(13.5, c: Colors.white),
+              decoration: InputDecoration.collapsed(
+                hintText: 'Ask a question…',
+                hintStyle: LI.text(13.5, c: Colors.white.withAlpha(140)),
+              ),
+              onSubmitted: (_) => onSubmit(),
+            ),
+          ),
+          GestureDetector(
+            onTap: asking ? null : onSubmit,
+            child: Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(color: LI.accent, shape: BoxShape.circle),
+              child: asking
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.arrow_upward_rounded, size: 18, color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The most recent quick-ask answer, shown as a glass card above the bar.
+class _AskAnswer extends StatelessWidget {
+  const _AskAnswer({required this.question, required this.answer, required this.onDismiss});
+
+  final String question;
+  final String answer;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Glass(
+      borderRadius: 16,
+      padding: const EdgeInsets.all(13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome, size: 13, color: Colors.white),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(question,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: LI.text(11.5, w: FontWeight.w700, c: Colors.white)),
+              ),
+              GestureDetector(
+                onTap: onDismiss,
+                child: const Icon(Icons.close_rounded, size: 16, color: Colors.white70),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(answer, style: LI.text(13, c: Colors.white, h: 1.4)),
         ],
       ),
     );
@@ -587,44 +846,6 @@ class _ResultCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _ModeChips extends StatelessWidget {
-  const _ModeChips({required this.modes, required this.selected, required this.onSelected});
-
-  final List<String> modes;
-  final String selected;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      child: Wrap(
-        spacing: 10,
-        alignment: WrapAlignment.center,
-        children: [
-          for (final m in modes)
-            GestureDetector(
-              onTap: () => onSelected(m),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-                decoration: BoxDecoration(
-                  color: selected == m ? LI.accent : _tint,
-                  borderRadius: BorderRadius.circular(100),
-                  border: Border.all(color: selected == m ? LI.accent : LI.border),
-                ),
-                child: Text(
-                  m,
-                  style: LI.text(12.5,
-                      w: FontWeight.w700, c: selected == m ? Colors.white : LI.inkA(0.66)),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -1032,22 +1253,35 @@ class _CircleButton extends StatelessWidget {
     required this.icon,
     this.onTap,
     this.active = false,
-    this.onDark = false,
+    this.glass = false,
   });
   final IconData icon;
   final VoidCallback? onTap;
   final bool active;
-  final bool onDark;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
+    if (glass && !active) {
+      return GestureDetector(
+        onTap: onTap,
+        child: _Glass(
+          borderRadius: 18,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(icon, size: 18, color: Colors.white),
+          ),
+        ),
+      );
+    }
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 36,
         height: 36,
         decoration: BoxDecoration(
-          color: active ? LI.accent : (onDark ? _tint.withAlpha(230) : _tint),
+          color: active ? LI.accent : _tint,
           shape: BoxShape.circle,
           border: Border.all(color: active ? LI.accent : LI.border),
         ),
@@ -1066,15 +1300,13 @@ class _SquareButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: _tint.withAlpha(230),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: LI.borderStrong),
+      child: _Glass(
+        borderRadius: 14,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Icon(icon, size: 19, color: onTap == null ? Colors.white38 : Colors.white),
         ),
-        child: Icon(icon, size: 19, color: onTap == null ? LI.inkA(0.25) : LI.inkA(0.65)),
       ),
     );
   }
