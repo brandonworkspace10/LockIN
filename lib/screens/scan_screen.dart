@@ -404,7 +404,12 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   top: 0,
                   bottom: 0,
                   child: Center(
-                    child: _ModeRail(modes: _modes, selected: _mode, onSelected: _setMode),
+                    child: _ModeRail(
+                      modes: _modes,
+                      selected: _mode,
+                      onSelected: _setMode,
+                      onLight: !_showCamera,
+                    ),
                   ),
                 ),
               ],
@@ -416,18 +421,23 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   }
 }
 
-/// Frosted-glass panel: blurs whatever's behind it (the live camera) and
-/// tints with a translucent white wash + hairline border.
+/// Frosted-glass panel: blurs whatever's behind it and tints with a
+/// translucent wash + hairline border. Over the dark camera feed that wash
+/// is white; over a light, flat background (PDF/Paste modes) [onLight]
+/// switches it to a dark wash instead, so the glass edge and its contents
+/// stay visible instead of vanishing into a white-on-white blend.
 class _Glass extends StatelessWidget {
   const _Glass({
     required this.child,
     this.borderRadius = 18,
     this.padding,
+    this.onLight = false,
   });
 
   final Widget child;
   final double borderRadius;
   final EdgeInsetsGeometry? padding;
+  final bool onLight;
   static const _blur = 20.0;
 
   @override
@@ -439,9 +449,9 @@ class _Glass extends StatelessWidget {
         child: Container(
           padding: padding,
           decoration: BoxDecoration(
-            color: Colors.white.withAlpha(46),
+            color: onLight ? LI.ink.withAlpha(20) : Colors.white.withAlpha(46),
             borderRadius: BorderRadius.circular(borderRadius),
-            border: Border.all(color: Colors.white.withAlpha(90)),
+            border: Border.all(color: onLight ? LI.inkA(0.16) : Colors.white.withAlpha(90)),
           ),
           child: child,
         ),
@@ -454,11 +464,17 @@ class _Glass extends StatelessWidget {
 /// horizontal chip row so it stays out of the way of the camera and works
 /// the same in every mode.
 class _ModeRail extends StatelessWidget {
-  const _ModeRail({required this.modes, required this.selected, required this.onSelected});
+  const _ModeRail({
+    required this.modes,
+    required this.selected,
+    required this.onSelected,
+    required this.onLight,
+  });
 
   final List<String> modes;
   final String selected;
   final ValueChanged<String> onSelected;
+  final bool onLight;
 
   static const _icons = <String, IconData>{
     'Photo': Icons.photo_camera_outlined,
@@ -471,6 +487,7 @@ class _ModeRail extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Glass(
       borderRadius: 100,
+      onLight: onLight,
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 9),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -482,6 +499,7 @@ class _ModeRail extends StatelessWidget {
               child: _RailButton(
                 icon: _icons[m] ?? Icons.circle_outlined,
                 active: m == selected,
+                onLight: onLight,
                 onTap: () => onSelected(m),
               ),
             ),
@@ -494,13 +512,20 @@ class _ModeRail extends StatelessWidget {
 }
 
 class _RailButton extends StatelessWidget {
-  const _RailButton({required this.icon, required this.active, required this.onTap});
+  const _RailButton({
+    required this.icon,
+    required this.active,
+    required this.onLight,
+    required this.onTap,
+  });
   final IconData icon;
   final bool active;
+  final bool onLight;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final inactiveColor = onLight ? LI.inkA(0.6) : Colors.white.withAlpha(220);
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
@@ -512,7 +537,7 @@ class _RailButton extends StatelessWidget {
           color: active ? LI.accent : Colors.transparent,
           shape: BoxShape.circle,
         ),
-        child: Icon(icon, size: 19, color: active ? Colors.white : Colors.white.withAlpha(220)),
+        child: Icon(icon, size: 19, color: active ? Colors.white : inactiveColor),
       ),
     );
   }
