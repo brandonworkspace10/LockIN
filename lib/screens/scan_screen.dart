@@ -19,7 +19,7 @@ enum _Phase { idle, reading, result }
 const _tint = LI.accentSoft;
 
 /// Camera shell for the four scan modes. Photo/Assignment show a full-bleed
-/// live camera behind floating glass controls — a left-side mode rail, a
+/// live camera behind floating glass controls — a right-side mode rail, a
 /// quick-ask bar, and the shutter cluster. PDF and Paste replace the camera
 /// entirely with an upload panel or a paste-and-ask chat.
 class ScanScreen extends StatefulWidget {
@@ -333,7 +333,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     ),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(68, 10, 20, 10),
+                        padding: const EdgeInsets.fromLTRB(20, 10, 68, 10),
                         child: _showCamera
                             ? Stack(
                                 fit: StackFit.expand,
@@ -400,11 +400,11 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 Positioned(
-                  left: 14,
+                  right: 14,
                   top: 0,
                   bottom: 0,
                   child: Center(
-                    child: _LeftModeRail(modes: _modes, selected: _mode, onSelected: _setMode),
+                    child: _ModeRail(modes: _modes, selected: _mode, onSelected: _setMode),
                   ),
                 ),
               ],
@@ -450,11 +450,11 @@ class _Glass extends StatelessWidget {
   }
 }
 
-/// Floating vertical mode switcher along the left edge — replaces the old
+/// Floating vertical mode switcher along the right edge — replaces the old
 /// horizontal chip row so it stays out of the way of the camera and works
 /// the same in every mode.
-class _LeftModeRail extends StatelessWidget {
-  const _LeftModeRail({required this.modes, required this.selected, required this.onSelected});
+class _ModeRail extends StatelessWidget {
+  const _ModeRail({required this.modes, required this.selected, required this.onSelected});
 
   final List<String> modes;
   final String selected;
